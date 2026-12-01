@@ -1,4 +1,8 @@
 **/.DS_Store
+# Only publish the user manual and Demo operation guide as Word documents.
+**/*.docx
+!docs/数据任务管理平台使用手册.docx
+!docs/指标研发Demo操作指南.docx
 # Word / WPS temporary lock files
 **/.~*.docx
 **/~$*
