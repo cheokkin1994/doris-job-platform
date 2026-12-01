@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 请求记录加载或单条明细重载
+    B->>M: 读取操作、逐日尝试及已有 Task 快照
+    B->>D: 核对未完成手动执行或回填写入的 Label
+    Note over F,D: 重载或已有活动快照时：按历代绑定查询原生 Task
+    B->>D: 查询 TASKS 并统一时间偏移
+    B->>M: 保存 Task 快照，保留旧绑定历史
+    B-->>F: 返回操作、Task、错误和加载告警
+    F->>F: 按记录页类型、Job、标签及分钟范围筛选倒序显示
+    Note over F,D: 远端失败返回平台历史与 warning；不清空已保存记录

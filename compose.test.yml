@@ -1,0 +1,29 @@
+# 可选：同时启动用于联调的 MySQL。Doris 地址仍由配置文件或 .env 指定。
+services:
+  platform:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      MYSQL_JDBC_URL: jdbc:mysql://mysql:3306/doris_job_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    depends_on:
+      mysql:
+        condition: service_healthy
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 配置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: doris_job_platform
+      MYSQL_USER: ${MYSQL_USERNAME:-doris_platform}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 配置 MYSQL_PASSWORD}
+    ports:
+      - "127.0.0.1:${MYSQL_TEST_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+volumes:
+  mysql-data:

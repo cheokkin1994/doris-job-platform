@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 请求停止后续下发
+    B->>M: 保存 stopRequested，QUEUED 日期改 STOPPED
+    B->>D: 已提交日期继续按 Label 核对结果
+    B-->>F: 返回逐日真实状态，不宣称撤销已执行 SQL
+    Note over F,D: 失败重试分支：选择一个、多个或全部已确认失败日期
+    F->>B: 提交待重试业务日期
+    B->>M: 校验当前状态；仅 FAILED 允许重试
+    B->>M: 同一事务增加 attempt、新 Label 与 SQL，保留成功日期
+    B->>B: 重新排队，并复用回填执行与状态核对流程
+    B-->>F: 返回同一请求的最新尝试及历史错误

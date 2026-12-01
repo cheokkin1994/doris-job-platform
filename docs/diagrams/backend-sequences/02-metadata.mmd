@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 请求数据库或库表字段列表
+    B->>D: 只读账号 SHOW DATABASES
+    D-->>B: 返回可见业务库
+    B->>D: 查询 information_schema.columns
+    D-->>B: 返回表名与字段顺序
+    B-->>F: 返回可搜索的库表字段
+    Note over F,D: 分支：读取或权限失败返回错误，不切换到管理账号

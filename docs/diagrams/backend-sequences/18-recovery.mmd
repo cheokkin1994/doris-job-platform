@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    B->>M: 读取中断操作与持久化执行意图
+    B->>M: 管理请求改待确认；未下发回填日期改 STOPPED
+    Note over F,D: 立即执行分支：已标记 submitted 才按 Label 核对，否则失败且不重发
+    B->>D: 查询已提交 Label 的最终状态
+    Note over F,D: 发布分支：用户确认远端结果，按预留名称查回新 Job
+    F->>B: 请求 reconcile 原 requestId
+    B->>D: 核对新 Job SQL；或核对原管理对象的目标状态
+    B->>M: 证据匹配才激活版本或完成操作
+    Note over F,D: 回填与重跑：继续核对已下发尝试，不无条件重放写入
+    B->>D: 按 Label 或预留 Job 名称查询
+    B->>M: 保存终态和恢复错误；无法确认则继续保留原请求

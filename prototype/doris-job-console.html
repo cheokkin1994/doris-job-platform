@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Doris Job 管理平台</title></head><body>
+<div id="doris-job-console" aria-label="Doris Job 管理平台">
+<div class="dj-shell"><aside class="dj-sidebar">
+<div class="dj-brand"><span class="dj-logo">D</span><div><strong>Doris Jobs</strong><small>Doris 4.1.5</small></div></div>
+<nav class="dj-nav" aria-label="工作区"><button data-view="jobs">Job 管理</button><button data-view="query">SQL 查询</button><button data-view="backfill">回填</button><button data-view="release">发布记录</button><button data-view="runs">执行记录</button><button data-view="tags">标签管理</button></nav>
+</aside><div class="dj-work"><header class="dj-top"><span>工作区 / <strong id="dj-crumb">Job 管理</strong></span><small class="dj-muted" style="margin-left:auto">演示数据 · 未连接 Doris</small></header><main class="dj-main">
+<section data-screen="jobs">
+<div class="dj-hero dj-hero-actions"><div><h1>Job 管理</h1><p>管理任务、调度与版本</p></div><button class="dj-btn" id="dj-reload">重载</button><button class="dj-btn dj-primary" id="dj-new">新增 Job</button></div>
+<div class="dj-job-filters dj-panel dj-pad"><label>搜索 Job<input type="search" id="dj-search" placeholder="自定义名称、Doris 名称、ID 或目标表"></label><label>标签<input type="search" id="dj-jobs-tag" list="dj-tag-options" placeholder="输入标签筛选"></label><label>状态<select id="dj-status"><option value="">全部状态</option><option>RUNNING</option><option>PAUSED</option><option>FINISHED</option></select></label><label>目标表<input type="search" id="dj-target-filter" placeholder="库名或表名"></label><label>创建日期<input type="date" id="dj-created-filter"></label><label>创建时间排序<select id="dj-sort"><option value="desc">由新到旧</option><option value="asc">由旧到新</option></select></label></div>
+<p id="dj-notice" class="dj-feedback" role="status"></p><div id="dj-jobs" class="dj-stack"></div></section>
+<section data-screen="editor" hidden>
+<div class="dj-hero dj-hero-actions"><div><h1 id="dj-editor-title">新增 Job</h1><p>填写配置 → 验证 → 发布</p></div><button class="dj-btn" data-view="jobs">返回 Job 列表</button></div>
+<p id="dj-rollback-context" class="dj-feedback" hidden></p><div class="dj-stack"><section class="dj-panel dj-pad"><div class="dj-fields">
+<label>自定义 Job 名称 *<input id="dj-name" type="text" maxlength="256" placeholder="例如：每日汇总任务"></label>
+<label>编写方式<select id="dj-authoring"><option value="template">使用模板</option><option value="sql">完整 CREATE JOB SQL</option></select></label>
+<label>目标表 *<input id="dj-table" type="search" list="dj-tables" placeholder="搜索并选择 Doris 现有表"></label><label>业务日期字段 *<input type="text" id="dj-date-column" value="biz_date" list="dj-columns"></label>
+</div><datalist id="dj-tables"></datalist><datalist id="dj-columns"><option value="biz_date"></option><option value="event_date"></option></datalist><p class="dj-feedback">目标表和字段使用演示元数据；接入后由 Doris 查询，按用户权限过滤。</p><button class="dj-btn" id="dj-reload-tables">重载表列表</button></section>
+<section class="dj-panel dj-pad" id="dj-template-form"><h2>调度设置</h2><div class="dj-fields" style="margin-top:12px"><label>调度类型<select id="dj-schedule"><option value="every">周期执行 EVERY</option><option value="at">一次执行 AT</option></select></label><label id="dj-at-field" hidden>执行时间 *<input type="datetime-local" id="dj-at" step="1"></label>
+<label data-every>间隔 *<input type="number" id="dj-interval" min="1" step="1" value="1"></label><label data-every>时间单位<select id="dj-unit"><option value="WEEK">周 WEEK</option><option value="DAY" selected>天 DAY</option><option value="HOUR">小时 HOUR</option><option value="MINUTE">分钟 MINUTE</option></select></label>
+<label data-every>开始时间 STARTS（可选）<input type="datetime-local" id="dj-starts" step="1"></label><label data-every>结束时间 ENDS（可选）<input type="datetime-local" id="dj-ends" step="1"></label></div><p class="dj-feedback">时区 Asia/Shanghai。每周表示每隔 7 天，执行时刻可通过开始时间指定。</p>
+<label style="margin-top:14px">计算 SQL *<textarea id="dj-compute" rows="8" spellcheck="false" aria-label="计算 SQL"></textarea></label></section>
+<section class="dj-panel dj-pad" id="dj-raw-form" hidden><div class="dj-section-head"><h2>完整 Job SQL</h2><button class="dj-btn" id="dj-use-template">从表单生成 SQL</button></div><label>CREATE JOB 语句 *<textarea id="dj-raw" rows="12" spellcheck="false" placeholder="CREATE JOB ... ON SCHEDULE ... DO INSERT INTO ... SELECT ..."></textarea></label><p class="dj-feedback">保留用户填写的完整语句。目标表须与上方选择一致；发布时由服务端解析并管理原生名称。</p></section>
+<section class="dj-panel dj-pad"><fieldset style="border:0;padding:0;margin:0 0 12px"><legend>任务标签（可选，可多选）</legend><input type="search" id="dj-edit-tag-search" placeholder="输入文字搜索并添加标签"><div id="dj-edit-tags" class="dj-actions" style="margin-top:8px"></div><p class="dj-feedback">编辑和发布时均可调整；标签可在左侧“标签管理”维护。</p></fieldset><label>发布备注（可选）<textarea id="dj-publish-note" rows="3" maxlength="2000" placeholder="说明本次变更、发布或回滚原因"></textarea></label><div class="dj-actions" style="margin-top:12px"><button class="dj-btn dj-primary" id="dj-validate-job">验证</button><button class="dj-btn" id="dj-trial" disabled>试跑查询</button><button class="dj-btn dj-primary" id="dj-publish" disabled>发布</button></div><p id="dj-editor-feedback" class="dj-feedback" role="status"></p><pre id="dj-job-preview" class="dj-code-view" hidden></pre><div id="dj-trial-result" hidden><h2>查询结果</h2><p class="dj-feedback">仅执行计算 SELECT，不执行 CREATE JOB 或 INSERT。以下为模拟结果，未连接 Doris。</p><pre id="dj-trial-sql" class="dj-code-view"></pre><div id="dj-trial-table" style="overflow:auto"></div><label style="margin-top:12px"><span><input type="checkbox" id="dj-trial-confirm"> 我已核对查询结果，确认发布此版本</span></label></div></section></div></section>
+<section data-screen="backfill" hidden>
+<div class="dj-hero"><div><h1>回填</h1><p>选择 Job，按业务日期回刷数据</p></div></div>
+<div class="dj-stack"><section class="dj-panel dj-pad"><div class="dj-fields"><label>搜索 Job 名称<input type="search" id="dj-bf-search" placeholder="自定义名称或 Doris 名称"></label><label>筛选目标表<input type="search" id="dj-bf-table" placeholder="例如 dws.metric_daily"></label><label>选择 Job *<select id="dj-bf-job"></select></label><label>标签<input type="search" id="dj-bf-tag" list="dj-tag-options" placeholder="输入标签筛选"></label><label>来源版本<select id="dj-bf-version"></select></label></div><p id="dj-bf-context" class="dj-feedback"></p></section>
+<section class="dj-panel dj-pad"><div class="dj-fields"><label>目标环境<select id="dj-bf-env"><option value="test">测试环境</option><option value="prod">正式环境</option></select></label><label>执行方式<select id="dj-bf-mode"><option value="daily">逐日回填</option><option value="batch">批次回填</option></select></label><label>开始业务日<input type="date" id="dj-bf-start" value="2026-11-17"></label><label>结束业务日（包含）<input type="date" id="dj-bf-end" value="2026-11-19"></label><label>模板模式<select id="dj-bf-template"><option value="single">单日模板</option><option value="range">日期范围模板</option></select></label></div>
+<label style="margin-top:14px">回填 SELECT *<textarea id="dj-bf-sql" rows="8" spellcheck="false"></textarea></label><p class="dj-feedback">从所选版本复制 SQL，按业务逻辑调整日期参数。仅修改本次回填，不改变 Job 调度。</p><details class="dj-detail"><summary>查看来源 SQL</summary><pre id="dj-bf-source" class="dj-code-view"></pre></details></section>
+<section class="dj-panel dj-pad"><div class="dj-section-head"><h2>写入范围</h2><code id="dj-bf-target"></code></div><div id="dj-bf-parts" class="dj-parts"></div><p id="dj-bf-feedback" class="dj-feedback" role="status"></p><div class="dj-actions"><button id="dj-bf-validate" class="dj-btn dj-primary">验证并预览</button><button id="dj-bf-submit" class="dj-btn dj-primary" disabled>提交回填</button></div><div id="dj-bf-step-field" hidden><label>搜索预览日期<input type="search" id="dj-bf-step-search" placeholder="输入日期或月份，如 2026-03、03-15"></label><label style="margin-top:8px">预览步骤<select id="dj-bf-step"></select></label><p id="dj-bf-step-count" class="dj-feedback" aria-live="polite"></p></div><pre id="dj-bf-preview" class="dj-code-view" hidden></pre></section></div></section>
+<section data-screen="release" hidden><div class="dj-hero"><div><h1>发布记录</h1><p>查看各 Job 的版本和发布结果</p></div></div><div class="dj-panel dj-pad dj-fields"><label>搜索 Job 名称、目标表或发布信息<input type="search" id="dj-release-search" placeholder="Job 名称、目标表、版本或发布备注"></label><label>标签<input type="search" id="dj-release-tag" list="dj-tag-options" placeholder="输入标签筛选"></label><label>发布日期<input type="date" id="dj-release-date"></label></div><div id="dj-releases" class="dj-stack" style="margin-top:14px"></div></section>
+<section data-screen="runs" hidden><div class="dj-hero"><div><h1>执行记录</h1><p>查询 Job 执行与回填结果</p></div></div><div class="dj-run-controls dj-panel dj-pad"><label>搜索<input type="search" id="dj-run-search" placeholder="Job 名称或目标表"></label><label>标签<input type="search" id="dj-runs-tag" list="dj-tag-options" placeholder="输入标签筛选"></label><label>类型<select id="dj-run-type"><option value="">全部类型</option><option value="task">Job 执行</option><option value="backfill">回填</option></select></label><label>任务<select id="dj-run-job"><option value="">全部任务</option></select></label><label>执行结果<select id="dj-run-status"><option value="">全部结果</option><option value="SUCCESS">成功</option><option value="FAILED">失败</option><option value="PARTIAL_FAILURE">部分失败</option><option value="PENDING_CONFIRMATION">待确认</option><option value="RUNNING">执行中</option><option value="QUEUED">未执行</option></select></label><button class="dj-btn" id="dj-run-reload">加载</button></div><div id="dj-runs" class="dj-stack" style="margin-top:14px"></div></section>
+<section data-screen="query" hidden><div class="dj-hero"><div><h1>SQL 查询</h1><p>自助查数 · Asia/Shanghai</p></div></div><section class="dj-panel dj-pad"><label>查询 SQL<textarea id="dj-query-sql" rows="10" spellcheck="false" placeholder="输入 SELECT 或 WITH 查询"></textarea></label><div class="dj-actions" style="margin-top:16px;margin-bottom:12px"><button type="button" class="dj-btn dj-primary" id="dj-query-run">执行查询</button></div><p id="dj-query-note" class="dj-feedback" role="status">演示模式：尚未连接 Doris，仅支持示例查询。</p><div id="dj-query-result" style="overflow:auto"></div></section></section><section data-screen="history" hidden><div class="dj-hero dj-hero-actions"><div><h1 id="dj-history-title">版本历史</h1><p>查看历史配置，验证并试跑后回滚发布</p></div><button class="dj-btn" data-view="jobs">返回 Job 列表</button></div><p class="dj-feedback">回滚恢复任务配置，不撤销已写入数据。需要按旧口径重算时，请另行回填。</p><div id="dj-history-list" class="dj-stack"></div></section><section data-screen="tags" hidden><div class="dj-hero"><div><h1>标签管理</h1><p>按业务域或任务类型分类，例如订单、财务、日汇总</p></div></div><section class="dj-panel dj-pad"><div class="dj-tag-create"><label>标签名称<input type="text" id="dj-tag-new" maxlength="40" placeholder="输入新的文字标签"></label><button type="button" class="dj-btn dj-primary" id="dj-tag-add">新增标签</button></div><p id="dj-tag-feedback" class="dj-feedback" role="status"></p><label>搜索标签<input type="search" id="dj-tag-search" placeholder="输入标签名称"></label><div id="dj-tag-list" class="dj-stack" style="margin-top:12px"></div></section></section><datalist id="dj-tag-options"></datalist></main></div></div>
+<dialog id="dj-tag-refs-dialog" aria-labelledby="dj-tag-refs-title"><div class="dj-dialog-head"><h2 id="dj-tag-refs-title">引用 Job</h2><button class="dj-btn" id="dj-tag-refs-close">关闭</button></div><div class="dj-dialog-body" id="dj-tag-refs-body"></div></dialog><dialog id="dj-confirm-dialog"><div class="dj-dialog-head"><h2 id="dj-confirm-title"></h2></div><div class="dj-dialog-body"><p id="dj-confirm-message"></p><label id="dj-confirm-name-field" hidden style="margin-top:12px">输入完整 Job 名称确认<input id="dj-confirm-name" type="text" autocomplete="off"></label></div><div class="dj-dialog-foot"><button class="dj-btn" id="dj-confirm-cancel">取消</button><button class="dj-btn dj-primary" id="dj-confirm-ok">确认</button></div></dialog>
+</div>
+<style>
+#doris-job-console {
+  --canvas:light-dark(#f6f7fb,#151623);--surface:light-dark(#fff,#1d1f30);--ink:light-dark(#1e2341,#f0f0ff);
+  --muted:light-dark(#5c6483,#a8afcb);--line:light-dark(#e2e5f0,#33364e);
+  --input:light-dark(#fcfcff,#202238);--brand:light-dark(#4e3fc6,#a89aff);--brand-fill:light-dark(#5343cc,#9e8fff);
+  --on-brand:light-dark(#fff,#17112e);--tint:light-dark(#eeebff,#322953);--good:light-dark(#16614e,#83e4c3);
+  --good-bg:light-dark(#e5f6ef,#1d3a35);--danger:light-dark(#a8304b,#ff9ab0);--danger-bg:light-dark(#fceaf0,#482637);
+  --shadow:light-dark(0 10px 30px #29255e0a,0 10px 30px #0003);--mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  font: 13px/1.48 Inter,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif; color:var(--ink);
+  container-type:inline-size;
+}
+#doris-job-console *,#doris-job-console *::before,#doris-job-console *::after{box-sizing:border-box}
+#doris-job-console [hidden]{display:none!important}
+#doris-job-console h1,#doris-job-console h2,#doris-job-console p,#doris-job-console ul,#doris-job-console ol,#doris-job-console fieldset,#doris-job-console dl,#doris-job-console dd,#doris-job-console pre{margin:0}
+#doris-job-console h1{font-size:27px;line-height:1.2;font-weight:700;letter-spacing:-.03em}
+#doris-job-console h2{font-size:15px;line-height:1.35;font-weight:700}
+#doris-job-console button,#doris-job-console input,#doris-job-console select,#doris-job-console textarea{font:inherit;color:inherit}
+#doris-job-console button:not(:disabled){cursor:pointer}
+#doris-job-console button:focus-visible,#doris-job-console select:focus-visible,#doris-job-console input:focus-visible,#doris-job-console textarea:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+#doris-job-console svg{width:16px;height:16px;stroke-width:1.8;flex:none}
+#doris-job-console code,#doris-job-console pre,#doris-job-console textarea{font-family:var(--mono)}
+#doris-job-console code{background:transparent;color:inherit}
+#doris-job-console .dj-shell{position:relative;min-width:0;background:var(--canvas);border:1px solid var(--line);border-radius:15px;overflow:hidden;display:grid;grid-template-columns:162px minmax(0,1fr);min-height:690px}
+#doris-job-console .dj-sidebar{display:flex;flex-direction:column;gap:30px;padding:22px 12px 14px;background:var(--surface);border-right:1px solid var(--line)}
+#doris-job-console .dj-brand,#doris-job-console .dj-sidebar-foot{display:flex;gap:9px;align-items:center;min-width:0;padding-inline:4px}
+#doris-job-console .dj-brand strong{font-size:15px;letter-spacing:-.035em}
+#doris-job-console .dj-brand small,#doris-job-console .dj-sidebar-foot small{display:block;color:var(--muted);font-size:11px}
+#doris-job-console .dj-logo,#doris-job-console .dj-avatar,#doris-job-console .dj-iconbox{display:grid;place-items:center;flex:none}
+#doris-job-console .dj-logo{width:32px;height:32px;border-radius:10px;background:var(--brand-fill);color:var(--on-brand)}
+#doris-job-console .dj-logo svg{width:20px;height:20px}
+#doris-job-console .dj-nav{display:grid;gap:5px}
+#doris-job-console .dj-nav button{display:flex;align-items:center;gap:9px;min-height:40px;border:0;border-radius:8px;padding:8px 9px;text-align:left;background:transparent;color:var(--muted);white-space:nowrap}
+#doris-job-console .dj-nav button:hover,#doris-job-console .dj-nav button[aria-current]{background:var(--tint);color:var(--brand)}
+#doris-job-console .dj-nav button[aria-current]{font-weight:700}
+#doris-job-console .dj-sidebar-foot{margin-top:auto;border-top:1px solid var(--line);padding-top:13px}
+#doris-job-console .dj-avatar{width:29px;height:29px;border-radius:50%;background:var(--tint);color:var(--brand);font-weight:700}
+#doris-job-console .dj-work{min-width:0}
+#doris-job-console .dj-top{min-height:50px;display:flex;align-items:center;padding:10px 24px;background:var(--surface);border-bottom:1px solid var(--line);color:var(--muted)}
+#doris-job-console .dj-top strong{color:var(--ink)}
+#doris-job-console .dj-slash{margin:0 7px;color:var(--muted)}
+#doris-job-console .dj-main{padding:23px 24px 25px}
+#doris-job-console .dj-hero{display:flex;align-items:center;gap:13px;margin-bottom:18px}
+#doris-job-console .dj-hero p{margin-top:4px;color:var(--muted);overflow-wrap:anywhere}
+#doris-job-console .dj-hero-actions{flex-wrap:wrap}
+#doris-job-console .dj-hero-actions>.dj-btn{margin-left:auto}
+#doris-job-console .dj-hero code{background:var(--tint);color:var(--brand);border-radius:4px;padding:2px 4px;font-size:11px}
+#doris-job-console .dj-iconbox{width:46px;height:46px;border-radius:12px;background:var(--tint);color:var(--brand)}
+#doris-job-console .dj-iconbox svg{width:23px;height:23px}
+#doris-job-console .dj-dotsep{margin-inline:4px}
+#doris-job-console .dj-steps{list-style:none;display:flex;gap:20px;align-items:center;padding:0 0 14px;border-bottom:1px solid var(--line);margin-bottom:15px}
+#doris-job-console .dj-steps li{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+#doris-job-console .dj-steps li span{display:grid;place-items:center;width:23px;height:23px;border-radius:50%;background:var(--surface);border:1px solid var(--line);font-weight:700}
+#doris-job-console .dj-steps li[aria-current]{font-weight:700;color:var(--brand)}
+#doris-job-console .dj-steps li[aria-current] span{background:var(--tint);border-color:transparent}
+#doris-job-console .dj-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px, .49fr);gap:14px;align-items:start}
+#doris-job-console .dj-stack{display:grid;gap:14px;min-width:0}
+#doris-job-console .dj-panel{min-width:0;border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:var(--shadow)}
+#doris-job-console .dj-pad{padding:15px}
+#doris-job-console .dj-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:11px}
+#doris-job-console .dj-badge{display:inline-flex;align-items:center;white-space:nowrap;border-radius:20px;font-size:11px;font-weight:700;padding:3px 8px}
+#doris-job-console .dj-neutral,#doris-job-console .dj-codechip{background:var(--canvas);color:var(--muted)}
+#doris-job-console .dj-violet{background:var(--tint);color:var(--brand)}
+#doris-job-console .dj-green{background:var(--good-bg);color:var(--good)}
+#doris-job-console .dj-modes legend,#doris-job-console label{font-size:12px;font-weight:650}
+#doris-job-console .dj-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#doris-job-console label{display:grid;gap:4px;min-width:0}
+#doris-job-console select,#doris-job-console input[type=date]{border:1px solid var(--line);background:var(--input);border-radius:7px;min-height:35px;padding:5px 7px;width:100%;min-width:0;font-weight:500}
+#doris-job-console input[type=search],#doris-job-console input[type=datetime-local]{border:1px solid var(--line);background:var(--input);border-radius:7px;min-height:36px;padding:5px 8px;width:100%;min-width:0;font-weight:500}
+#doris-job-console .dj-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border:0;padding:0;margin-top:11px;min-width:0}
+#doris-job-console .dj-modes legend{padding:0;margin-bottom:4px}
+#doris-job-console .dj-modes label{display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer}
+#doris-job-console .dj-modes label:has(input:checked){border-color:var(--brand);background:var(--tint)}
+#doris-job-console .dj-modes input{accent-color:var(--brand-fill);margin:0}
+#doris-job-console .dj-modes small{display:block;color:var(--muted);font-size:11px;font-weight:500}
+#doris-job-console .dj-editor-panel{overflow:hidden}
+#doris-job-console .dj-editor-head{padding:13px 14px;margin:0}
+#doris-job-console .dj-editor-head p{font-size:11px;color:var(--muted);margin-top:2px}
+#doris-job-console .dj-inline-label{flex:none}
+#doris-job-console .dj-editor-tools{display:flex;justify-content:space-between;align-items:center;gap:5px;padding:0 13px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);flex-wrap:wrap}
+#doris-job-console .dj-tabs{display:flex;gap:10px}
+#doris-job-console .dj-tabs button{border:0;border-bottom:2px solid transparent;background:transparent;padding:8px 1px;color:var(--muted);font-size:12px}
+#doris-job-console .dj-tabs button[aria-pressed=true]{border-bottom-color:var(--brand);color:var(--brand);font-weight:700}
+#doris-job-console .dj-codechip{font:11px var(--mono);padding:3px 5px;border-radius:4px;overflow-wrap:anywhere}
+#doris-job-console .dj-editor{display:flex;background:var(--input);min-width:0}
+#doris-job-console .dj-lines{border-right:1px solid var(--line);padding:9px 8px;color:var(--muted);font:11px/1.6 var(--mono);text-align:right;white-space:pre;overflow:hidden}
+#doris-job-console textarea{width:100%;min-width:0;display:block;border:0;background:transparent;padding:9px;resize:vertical;font:11px/1.6 var(--mono);white-space:pre;min-height:139px;tab-size:2}
+#doris-job-console .dj-diff{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px;background:var(--input)}
+#doris-job-console .dj-diff span{font-size:11px;color:var(--muted);font-weight:700}
+#doris-job-console .dj-diff pre{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+#doris-job-console .dj-target{display:block;background:var(--tint);color:var(--brand);border-radius:7px;padding:7px 8px;font-size:11px;overflow-wrap:anywhere}
+#doris-job-console .dj-target-readiness{display:grid;justify-items:start;gap:7px;margin-top:8px}
+#doris-job-console .dj-separator{margin:11px 0;border-top:1px solid var(--line)}
+#doris-job-console .dj-parts{display:flex;flex-wrap:wrap;gap:5px}
+#doris-job-console .dj-parts code{padding:3px 5px;border:1px solid var(--line);border-radius:5px;background:var(--input);font-size:11px}
+#doris-job-console .dj-time{display:flex;align-items:center;gap:5px;margin-top:10px;color:var(--muted);font-size:11px}
+#doris-job-console .dj-time svg{width:13px;height:13px}
+#doris-job-console .dj-muted{color:var(--muted)}
+#doris-job-console .dj-checks{padding:0;list-style:none;display:grid;gap:7px;margin-bottom:12px}
+#doris-job-console .dj-checks li{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--muted)}
+#doris-job-console .dj-mark{display:grid;place-items:center;width:15px;height:15px;border:1px solid var(--line);border-radius:50%;font-size:10px;flex:none}
+#doris-job-console .dj-mark[data-pass=true]{border-color:transparent;background:var(--good-bg);color:var(--good)}
+#doris-job-console .dj-error{color:var(--danger);background:var(--danger-bg);border-radius:6px;padding:7px;margin-bottom:9px;font-size:12px}
+#doris-job-console .dj-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:7px;min-height:36px;padding:6px 11px;font-weight:700;white-space:nowrap}
+#doris-job-console .dj-btn:not(:disabled):hover{border-color:var(--brand)}
+#doris-job-console .dj-btn:disabled{opacity:.48}
+#doris-job-console .dj-primary{background:var(--brand-fill);border-color:var(--brand-fill);color:var(--on-brand)}
+#doris-job-console .dj-primary:not(:disabled):hover{filter:brightness(1.08)}
+#doris-job-console .dj-danger-outline{color:var(--danger)}
+#doris-job-console .dj-danger-fill{background:var(--danger);border-color:var(--danger);color:var(--surface)}
+#doris-job-console .dj-delete-facts{margin-top:0}
+#doris-job-console .dj-delete-impact{padding:10px;border-radius:7px;background:var(--danger-bg);color:var(--danger)}
+#doris-job-console .dj-delete-field{margin-top:14px}
+#doris-job-console #dj-delete-input{border:1px solid var(--line);background:var(--input);border-radius:7px;min-height:36px;padding:6px 8px;width:100%}
+#doris-job-console .dj-block{width:100%}
+#doris-job-console .dj-block + .dj-block{margin-top:7px}
+#doris-job-console .dj-facts{display:flex;gap:18px;flex-wrap:wrap;margin:15px 0}
+#doris-job-console .dj-facts div{min-width:0}
+#doris-job-console .dj-facts dt{color:var(--muted);font-size:11px}
+#doris-job-console .dj-facts dd{font-weight:700;overflow-wrap:anywhere}
+#doris-job-console .dj-facts code,#doris-job-console .dj-panel>code{background:var(--tint);color:var(--brand);border-radius:4px;padding:2px 4px}
+#doris-job-console .dj-actions{display:flex;gap:7px;flex-wrap:wrap}
+#doris-job-console .dj-start-field{margin-bottom:12px;max-width:250px}
+#doris-job-console #dj-regular-sql{background:var(--input);border:1px solid var(--line);border-radius:8px;min-height:114px}
+#doris-job-console .dj-code-view{background:var(--input);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+#doris-job-console #dj-external-definition{margin-top:10px}
+#doris-job-console .dj-run-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(122px,.46fr) auto;align-items:end;gap:8px;margin-bottom:12px}
+#doris-job-console .dj-job-filters{display:grid;grid-template-columns:minmax(145px,1.5fr) repeat(3,minmax(92px,1fr));gap:8px;margin-bottom:12px}
+#doris-job-console .dj-detail{margin-top:11px;border-top:1px solid var(--line);padding-top:8px}
+#doris-job-console .dj-detail summary{font-size:12px;font-weight:700;color:var(--brand);cursor:pointer}
+#doris-job-console .dj-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;margin-top:8px}
+#doris-job-console .dj-field-grid dt{font:11px var(--mono);color:var(--muted)}
+#doris-job-console .dj-field-grid dd{overflow-wrap:anywhere;white-space:pre-wrap;font-size:12px}
+#doris-job-console .dj-field-grid .dj-wide-field{grid-column:1/-1}
+#doris-job-console .dj-partition-table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:7px;font-size:12px}
+#doris-job-console .dj-partition-table th,#doris-job-console .dj-partition-table td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#doris-job-console .dj-partition-table th{color:var(--muted)}
+#doris-job-console .dj-partition-table td:nth-child(2),#doris-job-console .dj-partition-table td:nth-child(4){font-family:var(--mono);font-size:11px}
+#doris-job-console .dj-scope,#doris-job-console .dj-notice{margin-bottom:10px}
+#doris-job-console .dj-scope{align-items:center}
+#doris-job-console .dj-run-meta{margin-top:4px;color:var(--muted);overflow-wrap:anywhere}
+#doris-job-console .dj-task-error{color:var(--danger)}
+#doris-job-console .dj-feedback:not(:empty){margin-top:10px;color:var(--good)}
+#doris-job-console .dj-progress{height:6px;border-radius:5px;overflow:hidden;background:var(--tint);margin-top:10px}
+#doris-job-console .dj-progress span{display:block;height:100%;background:var(--brand-fill)}
+#doris-job-console .dj-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#doris-job-console dialog{border:1px solid var(--line);border-radius:13px;background:var(--surface);color:var(--ink);width:min(620px,calc(100% - 24px));max-height:calc(100% - 24px);padding:0;box-shadow:0 15px 70px #0d0d244d}
+#doris-job-console dialog::backdrop{background:#10122980}
+#doris-job-console .dj-dialog-head,#doris-job-console .dj-dialog-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:13px 15px}
+#doris-job-console .dj-dialog-head{border-bottom:1px solid var(--line)}
+#doris-job-console .dj-dialog-head p{font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+#doris-job-console .dj-icon-button{width:35px;padding:0;flex:none}
+#doris-job-console .dj-dialog-body{padding:14px 15px}
+#doris-job-console .dj-dialog-foot{border-top:1px solid var(--line);justify-content:flex-end;flex-wrap:wrap}
+#doris-job-console .dj-preview-select{max-width:320px;margin-bottom:9px}
+#doris-job-console .dj-dialog-body pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.65 var(--mono);background:var(--canvas);border:1px solid var(--line);border-radius:8px;padding:10px}
+#doris-job-console .dj-dialog-body .dj-ddl-note{margin-top:9px;color:var(--muted);font-size:12px}
+@container (max-width:810px){
+ #doris-job-console .dj-shell{grid-template-columns:127px minmax(0,1fr)}
+ #doris-job-console .dj-sidebar{padding-inline:8px}
+ #doris-job-console .dj-main,#doris-job-console .dj-top{padding-inline:14px}
+ #doris-job-console .dj-columns{grid-template-columns:minmax(0,1fr) minmax(177px,.48fr);gap:9px}
+ #doris-job-console .dj-stack{gap:9px}
+ #doris-job-console .dj-pad{padding:11px}
+}
+@container (max-width:670px){
+ #doris-job-console .dj-shell{grid-template-columns:minmax(0,1fr);min-height:0}
+ #doris-job-console .dj-sidebar{gap:10px;padding:10px;border-right:0;border-bottom:1px solid var(--line)}
+ #doris-job-console .dj-sidebar-foot,#doris-job-console .dj-top{display:none}
+ #doris-job-console .dj-nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+ #doris-job-console .dj-nav button{justify-content:center;padding:5px 2px;gap:3px;font-size:11px}
+ #doris-job-console .dj-nav svg{width:13px;height:13px}
+ #doris-job-console .dj-main{padding:14px 10px}
+ #doris-job-console .dj-columns{grid-template-columns:minmax(0,1fr)}
+ #doris-job-console .dj-steps{gap:9px;justify-content:space-between}
+ #doris-job-console .dj-steps li{font-size:11px}
+ #doris-job-console .dj-diff{grid-template-columns:minmax(0,1fr)}
+ #doris-job-console .dj-run-controls{grid-template-columns:1fr}
+ #doris-job-console .dj-job-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (pointer:coarse){#doris-job-console .dj-btn,#doris-job-console .dj-nav button,#doris-job-console select,#doris-job-console input[type=date],#doris-job-console .dj-modes label{min-height:44px}}
+</style>
+<style>body{margin:0;background:#f6f7fb}#doris-job-console{color-scheme:light;max-width:1500px;margin:auto}#doris-job-console input[type=text],#doris-job-console input[type=number]{border:1px solid var(--line);background:var(--input);border-radius:7px;min-height:36px;padding:5px 8px;width:100%;min-width:0}#doris-job-console textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--input);resize:vertical;font-size:12px;line-height:1.7}#doris-job-console .dj-feedback{margin:12px 0}#doris-job-console .dj-actions{flex-wrap:wrap}#doris-job-console .dj-code-view{white-space:pre-wrap;overflow-wrap:anywhere}#doris-job-console .dj-shell{min-height:100vh;border-radius:0}#doris-job-console .dj-hero-actions>.dj-btn{margin-left:0}#doris-job-console .dj-hero-actions>div{margin-right:auto}#doris-job-console .dj-facts{flex-wrap:wrap}#doris-job-console .dj-facts>div{min-width:120px}#doris-job-console .dj-top small{font-size:11px}@container(max-width:670px){#doris-job-console .dj-fields{grid-template-columns:1fr}#doris-job-console .dj-top{display:flex;gap:8px;flex-wrap:wrap}#doris-job-console h1{font-size:23px}}#doris-job-console .dj-tag-create{display:flex;align-items:flex-end;gap:12px;margin-bottom:16px}#doris-job-console .dj-tag-create>label{flex:1;min-width:0}#doris-job-console .dj-tag-create>.dj-btn{flex:none;align-self:flex-end;margin:0}@container(max-width:480px){#doris-job-console .dj-tag-create{flex-direction:column;align-items:stretch}#doris-job-console .dj-tag-create>.dj-btn{align-self:stretch}}
+</style>
+<script>
+(() => {
+  const root = document.getElementById('doris-job-console');
+  const q = id => root.querySelector('#dj-' + id);
+  const all = s => [...root.querySelectorAll(s)];
+  const node = (tag, text = '', cls = '') => { const e = document.createElement(tag); e.textContent = text; e.className = cls; return e; };
+  const labels = {jobs:'Job 管理', editor:'编辑 Job', backfill:'回填', release:'发布记录', runs:'执行记录', query:'SQL 查询', history:'版本历史',tags:'标签管理'};
+  const metadata = [
+    {name:'dws.metric_daily', date:'biz_date', sql:'SELECT biz_date, metric_code, COUNT(*) AS event_count,\n  CAST(SUM(metric_value) AS DECIMAL(28, 2)) AS metric_value\nFROM ods.metric_events\nWHERE biz_date = DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY)\nGROUP BY biz_date, metric_code'},
+    {name:'dws.aggregate_hourly', date:'biz_date', sql:'SELECT biz_date, hour_key, SUM(event_count) AS event_count\nFROM ods.hourly_rollup\nWHERE biz_date = CURRENT_DATE()\nGROUP BY biz_date, hour_key'}
+  ];
+  const initialJobs = metadata.map((m,i) => ({id:'job-'+(i+1), name:i?'每小时聚合':'每日汇总任务', native:i?'aggregate_hourly':'metric_daily_v1', nativeId:String(8401+i), target:m.name, date:m.date, status:'RUNNING', version:1, created:i?'2026-11-18 08:10:21':'2026-11-21 16:42:08', versions:[{number:1, mode:'template', compute:m.sql, schedule:'every', interval:1, unit:i?'HOUR':'DAY', starts:'', ends:'', at:'', raw:'', published:'2026-11-21 16:42:08'}]}));
+  const storageKey = 'doris-job-console-v2';
+  let state;
+  try { state = JSON.parse(localStorage.getItem(storageKey)); } catch {}
+  if (!state || state.schema !== 2 || !Array.isArray(state.jobs)) state = {schema:2,jobs:initialJobs,releases:[],runs:[]};
+  if(!state.tags)state.tags=[{id:'tag-daily',name:'日汇总',active:true},{id:'tag-hourly',name:'小时汇总',active:true},{id:'tag-finance',name:'财务',active:true}];
+  state.jobs.forEach(j=>{if(!j.tags)j.tags=[{id:j.id==='job-2'?'tag-hourly':'tag-daily',name:j.id==='job-2'?'小时汇总':'日汇总'}];});
+  let selectedTags=new Set();
+  let trialSnapshot = null, rollbackSource = null;
+  const runDetailState=new Map();
+  let editId = null, checkedDraft = null, bfChecked = null, confirmation = null, confirmationName = null;
+  const save = () => { try { localStorage.setItem(storageKey,JSON.stringify(state)); } catch { q('notice').textContent='浏览器存储不可用，当前操作仅在本页保留。'; } };
+  const timestamp = () => new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'});
+  const current = job => job.versions.find(v => v.number === job.version);
+  const selectedJob = () => state.jobs.find(j => j.id === q('bf-job').value);
+  const sourceVersion = () => selectedJob()?.versions.find(v => String(v.number) === q('bf-version').value);
+  const option = (label,value) => new Option(label,value);
+  function show(view) {
+    all('[data-screen]').forEach(e => e.hidden = e.dataset.screen !== view);
+    all('.dj-nav button').forEach(e => { if(e.dataset.view === view) e.setAttribute('aria-current','page'); else e.removeAttribute('aria-current'); });
+    q('crumb').textContent=labels[view];
+    refreshTagOptions();if(view==='tags')renderTags();
+    if(view==='jobs') renderJobs();
+    if(view==='release') renderReleases();
+    if(view==='runs'){refreshRunJobs();renderRuns();}
+    if(view==='backfill') filterBackfill();
+    root.scrollIntoView({block:'start'});
+  }
+  function button(text, action, primary=false) { const b=node('button',text,'dj-btn'+(primary?' dj-primary':'')); b.type='button'; b.addEventListener('click',action); return b; }
+  function fact(label,value) { const e=node('div'); e.append(node('dt',label),node('dd',value)); return e; }
+  function scheduleLabel(v) { return v.schedule==='at'?'一次执行 '+v.at.replace('T',' '):`每 ${v.interval} ${ {WEEK:'周',DAY:'天',HOUR:'小时',MINUTE:'分钟'}[v.unit] }`+(v.starts?' · 从 '+v.starts.replace('T',' '):''); }
+  function renderJobs() {
+    const search=q('search').value.trim().toLowerCase(), target=q('target-filter').value.trim().toLowerCase();
+    const jobs=state.jobs.filter(j => [j.name,j.native,j.nativeId,j.target].some(s=>s.toLowerCase().includes(search)) && j.target.toLowerCase().includes(target) && (!q('status').value || j.status===q('status').value) && tagMatches(j.tags,q('jobs-tag').value) && (!q('created-filter').value || j.created.startsWith(q('created-filter').value))).sort((a,b)=>(q('sort').value==='asc'?1:-1)*a.created.localeCompare(b.created));
+    q('jobs').replaceChildren(...jobs.map(j=>{
+      const card=node('section','','dj-panel dj-pad'); card.dataset.jobId=j.id;
+      const head=node('div','','dj-section-head'); head.append(node('h2',j.name),node('span',{RUNNING:'运行中',PAUSED:'已暂停',FINISHED:'已完成'}[j.status],'dj-badge '+(j.status==='RUNNING'?'dj-green':'dj-neutral')));
+      const facts=node('dl','','dj-facts'); facts.append(fact('生效版本','v'+j.version),fact('调度',scheduleLabel(current(j))),fact('目标表',j.target),fact('创建时间',j.created));
+      const actions=node('div','','dj-actions');
+      actions.append(button('编辑',()=>openEditor(j.id),true),button('版本历史',()=>openHistory(j.id)),button('回填',()=>openBackfill(j.id)),button('执行记录',()=>{q('run-search').value='';q('run-type').value='';q('run-status').value='';refreshRunJobs();q('run-job').value=j.id;show('runs');}),button(j.status==='PAUSED'?'恢复':'暂停',()=>{j.status=j.status==='PAUSED'?'RUNNING':'PAUSED';save();renderJobs();}),button('删除',()=>ask('删除 Job',`确认删除“${j.name}”？调度将停止，已写入的数据和历史记录保留。`,()=>{state.jobs=state.jobs.filter(x=>x.id!==j.id);save();renderJobs();},j.name)));
+      const details=node('details','','dj-detail');details.append(node('summary','Doris 原生信息'));const native=node('dl','','dj-facts');native.append(fact('Name',j.native),fact('Job ID',j.nativeId),fact('Status',j.status));details.append(native,node('pre',current(j).ddl||buildDDL({...current(j),target:j.target},j.native),'dj-code-view'));
+      card.append(head,tagBadges(j.tags),node('p',`平台 Job ${j.id} · Doris Job ${j.native} · ID ${j.nativeId}`,'dj-muted'),facts,actions,details);return card;
+    }));
+    if(!jobs.length) q('jobs').append(node('p','没有符合条件的 Job。','dj-panel dj-pad dj-muted'));
+  }
+  function refreshTables() { q('tables').replaceChildren(...metadata.map(m=>option(m.name,m.name))); }
+  function readDraft() { return {name:q('name').value.trim(),target:q('table').value.trim(),date:q('date-column').value.trim(),mode:q('authoring').value,compute:q('compute').value.trim(),raw:q('raw').value.trim(),schedule:q('schedule').value,interval:Number(q('interval').value),unit:q('unit').value,at:q('at').value,starts:q('starts').value,ends:q('ends').value}; }
+  const sqlTime = value => value.replace('T',' ').padEnd(19,':00');
+  function buildDDL(d,native) {
+    if(d.mode==='sql') return d.raw;
+    const schedule=d.schedule==='at'?`AT '${sqlTime(d.at)}'`:`EVERY ${d.interval} ${d.unit}`+(d.starts?` STARTS '${sqlTime(d.starts)}'`:'')+(d.ends?` ENDS '${sqlTime(d.ends)}'`:'');
+    return `CREATE JOB ${native}\nON SCHEDULE ${schedule}\nDO INSERT INTO ${d.target}\n${d.compute.replace(/;\s*$/,'')};`;
+  }
+  function invalidateDraft() { trialSnapshot=null;q('trial').disabled=true;q('trial-result').hidden=true;q('trial-confirm').checked=false;checkedDraft=null;q('publish').disabled=true;q('job-preview').hidden=true;q('editor-feedback').textContent='配置变更后请重新验证。'; }
+  function toggleEditor() { const raw=q('authoring').value==='sql';q('template-form').hidden=raw;q('raw-form').hidden=!raw;all('[data-every]').forEach(e=>e.hidden=q('schedule').value==='at');q('at-field').hidden=q('schedule').value!=='at';invalidateDraft(); }
+  function openEditor(id=null, source=null) {
+    rollbackSource=source;q('publish-note').value='';
+    editId=id;const j=state.jobs.find(j=>j.id===id), v=j?(source?j.versions.find(v=>v.number===source):current(j)):{mode:'template',compute:metadata[0].sql,schedule:'every',interval:1,unit:'DAY',starts:'',ends:'',at:'',raw:''};
+    q('editor-title').textContent=source?'回滚至 v'+source+' · '+j.name:j?'编辑 Job · '+j.name:'新增 Job';q('name').value=j?.name||'';q('table').value=v.target||j?.target||'';q('date-column').value=v.date||j?.date||'biz_date';q('authoring').value=v.mode;
+    for(const [id,key] of [['compute','compute'],['raw','raw'],['schedule','schedule'],['interval','interval'],['unit','unit'],['starts','starts'],['ends','ends'],['at','at']]) q(id).value=v[key]??'';
+    selectedTags=new Set((v.tags||j?.tags||[]).filter(t=>state.tags.some(x=>x.id===t.id&&(x.active||(j?.tags||[]).some(y=>y.id===t.id)))).map(t=>t.id));q('edit-tag-search').value='';renderEditTags();toggleEditor();q('rollback-context').hidden=!source;q('rollback-context').textContent=source?`以历史 v${source} 为基础生成 v${Math.max(...j.versions.map(v=>v.number))+1}。恢复 SQL 和调度，不自动回刷历史数据；过期时间须重新设置。`:'';q('editor-feedback').textContent=j?'编辑将生成新的版本，发布后生效。':'填写名称、目标表和 SQL 后验证。';show('editor');
+  }
+  function futureTime(value) { return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value) && new Date(value+'+08:00').getTime()>Date.now(); }
+  function parseRaw(d) {
+    // 原型仅进行基础结构检查；生产端须使用 Doris 4.1.5 兼容解析器与 EXPLAIN。
+    const s=d.raw.replace(/;\s*$/,'');
+    const m=s.match(/^CREATE\s+JOB\s+([A-Za-z_][\w]*)\s+ON\s+SCHEDULE\s+([\s\S]+?)\s+(?:COMMENT\s+'(?:''|[^'])*'\s+)?DO\s+INSERT\s+INTO\s+([\w.]+)\s*(?:\([^)]*\)\s*)?([\s\S]+)$/i);
+    if(!m || s.includes(';')) throw Error('请输入单条 CREATE JOB … ON SCHEDULE … DO INSERT INTO … SELECT 语句。复杂语法需接入 Doris 解析验证。');
+    if(m[1].toLowerCase().startsWith('inner_')) throw Error('Doris Job 名不能使用 inner_ 前缀。');
+    if(m[3]!==d.target) throw Error('完整 SQL 的写入目标须与所选目标表一致。');
+    const at=m[2].match(/^AT\s+'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'$/i);
+    const every=m[2].match(/^EVERY\s+([1-9]\d*)\s+(WEEK|DAY|HOUR|MINUTE)(?:\s+STARTS\s+'([^']+)')?(?:\s+ENDS\s+'([^']+)')?$/i);
+    if(!at&&!every) throw Error('调度需为 AT 时间或 EVERY 正整数 WEEK / DAY / HOUR / MINUTE，可带 STARTS / ENDS。');
+    if(at){d.schedule='at';d.at=at[1].replace(' ','T');}else{d.schedule='every';d.interval=Number(every[1]);d.unit=every[2].toUpperCase();d.starts=(every[3]||'').replace(' ','T');d.ends=(every[4]||'').replace(' ','T');}
+    d.compute=m[4];d.native=m[1];
+  }
+  function checkTimes(d) {
+    if(d.schedule==='at'&&!futureTime(d.at)) throw Error('请选择晚于当前时间的执行时间（Asia/Shanghai）。');
+    if(d.schedule==='every') {
+      if(!Number.isSafeInteger(d.interval)||d.interval<1) throw Error('调度间隔必须是正整数。');
+      if(d.starts&&!futureTime(d.starts)) throw Error('开始时间须晚于当前时间。');
+      if(d.ends&&(!futureTime(d.ends)||(d.starts&&d.ends<=d.starts))) throw Error('结束时间须晚于当前时间及开始时间。');
+    }
+  }
+  function validateJob() {
+    invalidateDraft();
+    try {
+      const d=readDraft();
+      if(!d.name) throw Error('请填写自定义 Job 名称。');
+      if(!metadata.some(m=>m.name===d.target)) throw Error('请从现有表列表中选择目标表。');
+      if(!/^[A-Za-z_]\w*$/.test(d.date)) throw Error('请填写合法的业务日期字段。');
+      if(d.mode==='sql') parseRaw(d);
+      if(!/^(SELECT|WITH)\b/i.test(d.compute)||d.compute.replace(/;\s*$/,'').includes(';')||/\$\{/.test(d.compute)) throw Error('计算 SQL 需为单条 SELECT 或 WITH 查询；日期参数仅用于回填。');
+      checkTimes(d);
+      const j=state.jobs.find(j=>j.id===editId), version=j?Math.max(...j.versions.map(v=>v.number))+1:1;
+      d.rollbackFrom=rollbackSource;d.baseVersion=j?.version||null;
+      d.native=d.native||`platform_${j?.id.replace(/-/g,'_')||Date.now()}_v${version}`;
+      if(state.jobs.some(x=>x.id!==editId&&x.native===d.native)) throw Error('Doris Job 名称已存在，请更换。');
+      d.ddl=buildDDL(d,d.native);checkedDraft=JSON.stringify(d);q('job-preview').textContent=d.ddl;q('job-preview').hidden=false;q('trial').disabled=false;q('publish').disabled=true;
+      q('editor-feedback').textContent='原型基础检查通过，请试跑查询并核对结果后发布。接入后还须验证权限、表结构与 Doris EXPLAIN。';
+    } catch(error) {q('editor-feedback').textContent=error.message;}
+  }
+  function publish() {
+    if(!checkedDraft||trialSnapshot!==checkedDraft||!q('trial-confirm').checked)return;const d=JSON.parse(checkedDraft);let j=state.jobs.find(j=>j.id===editId);const version=j?Math.max(...j.versions.map(v=>v.number))+1:1;
+    if(d.baseVersion!==(j?.version||null)){invalidateDraft();q('editor-feedback').textContent='生效版本已变化，请重新加载并验证。';return;}
+    if(!j){j={id:'job-'+Date.now(),created:timestamp(),versions:[]};state.jobs.push(j);}
+    d.publishNote=q('publish-note').value.trim();d.tags=state.tags.filter(t=>selectedTags.has(t.id)&&(t.active||(j?.tags||[]).some(x=>x.id===t.id))).map(t=>({id:t.id,name:t.name}));
+    const oldNative=j.native, oldNativeId=j.nativeId;
+    Object.assign(j,{tags:d.tags,name:d.name,target:d.target,date:d.date,native:d.native,nativeId:String(10000+Date.now()%1000000),status:'RUNNING',version});
+    j.versions.push({...d,number:version,published:timestamp()});
+    state.releases.unshift({jobId:j.id,name:j.name,version,oldNative,oldNativeId,native:j.native,nativeId:j.nativeId,ddl:d.ddl,rollbackFrom:d.rollbackFrom,publishNote:d.publishNote,tags:d.tags,target:d.target,time:timestamp()});
+    save();checkedDraft=null;rollbackSource=null;show('jobs');q('notice').textContent=`“${j.name}” v${version} 已模拟发布。`;
+  }
+  function ask(title,message,action,name=null) {q('confirm-title').textContent=title;q('confirm-message').textContent=message;confirmation=action;confirmationName=name;q('confirm-name-field').hidden=!name;q('confirm-name').value='';q('confirm-ok').disabled=!!name;q('confirm-dialog').showModal();}
+  function openBackfill(id) {q('bf-tag').value='';q('bf-search').value='';q('bf-table').value='';filterBackfill(id);show('backfill');}
+  function filterBackfill(preferred) {
+    const before=preferred||q('bf-job').value, search=q('bf-search').value.trim().toLowerCase(), table=q('bf-table').value.trim().toLowerCase();
+    const jobs=state.jobs.filter(j=>(j.name+' '+j.native).toLowerCase().includes(search)&&j.target.toLowerCase().includes(table)&&tagMatches(j.tags,q('bf-tag').value));
+    q('bf-job').replaceChildren(option(jobs.length?'请选择 Job':'没有符合条件的 Job',''),...jobs.map(j=>option(j.name+' · '+j.target,j.id)));
+    if(jobs.some(j=>j.id===before))q('bf-job').value=before;
+    loadBackfillJob();
+  }
+  function loadBackfillJob() {
+    const j=selectedJob(), before=q('bf-version').value;
+    q('bf-version').replaceChildren(...(j?j.versions.slice().reverse().map(v=>option('v'+v.number+(v.number===j.version?' · 当前生效':''),String(v.number))):[]));
+    if(j?.versions.some(v=>String(v.number)===before))q('bf-version').value=before;
+    q('bf-context').textContent=j?`${j.name} · ${j.target} · 时区 Asia/Shanghai`:'先选择需要回刷的 Job。';loadBackfillSource();
+  }
+  function loadBackfillSource() {
+    const v=sourceVersion(), j=selectedJob();q('bf-source').textContent=v?.compute||'';
+    let sql=v?.compute||'';
+    const param=q('bf-template').value==='single'?'${dt}':'${start_dt}';
+    sql=sql.replace(/DATE_SUB\(CURRENT_DATE\(\),\s*INTERVAL\s+1\s+DAY\)/gi,param).replace(/CURRENT_DATE\(\)/gi,param).replace(/;\s*$/,'');
+    if(q('bf-template').value==='range'&&j) sql=sql.replace(new RegExp('\\b'+j.date+'\\s*=\\s*\\$\\{start_dt\\}','g'),`${j.date} >= \${start_dt} AND ${j.date} < \${end_dt}`);
+    q('bf-sql').value=sql;invalidateBackfill();
+  }
+  function dates() {
+    const a=q('bf-start').value,b=q('bf-end').value;if(!a||!b||a>b)return[];
+    const list=[];for(let d=a;d<=b&&list.length<=366;){list.push(d);const next=new Date(d+'T00:00:00Z');next.setUTCDate(next.getUTCDate()+1);d=next.toISOString().slice(0,10);}return list;
+  }
+  const partition=d=>'p'+d.replaceAll('-','');
+  function bfTarget() {const j=selectedJob();if(!j)return'';if(q('bf-env').value==='prod')return j.target;const p=j.target.split('.');p[p.length-2]+='_test';return p.join('.');}
+  function invalidateBackfill() {
+    bfChecked=null;q('bf-submit').disabled=true;q('bf-preview').hidden=true;q('bf-step-field').hidden=true;q('bf-feedback').textContent='修改 Job、版本、日期或 SQL 后须重新验证。';q('bf-target').textContent=bfTarget();
+    const selected=dates();q('bf-parts').replaceChildren(...selected.slice(0,12).map(d=>node('code',partition(d))));if(selected.length>12)q('bf-parts').append(node('span',`共 ${selected.length} 个业务日，仅展示前 12 个分区；完整范围见 SQL 预览。`,'dj-muted'));
+  }
+  function previewBackfill() {
+    invalidateBackfill();try {
+      const j=selectedJob(),v=sourceVersion(),days=dates(),sql=q('bf-sql').value.trim().replace(/;\s*$/,'');
+      if(!j||!v)throw Error('请选择 Job 和来源版本。');
+      if(!days.length||days.length>366)throw Error('请选择有效日期范围，最多 366 天。');
+      const range=q('bf-template').value==='range', required=range?['start_dt','end_dt']:['dt'];
+      const parameters=[...sql.matchAll(/\$\{([^}]+)\}/g)].map(m=>m[1]);
+      if(required.some(p=>!parameters.includes(p))||parameters.some(p=>!required.includes(p)))throw Error('请按业务逻辑填写日期参数：'+required.map(p=>'${'+p+'}').join('、')+'。');
+      if(!/^(SELECT|WITH)\b/i.test(sql)||sql.includes(';')||!new RegExp('\\b'+j.date+'\\b','i').test(sql))throw Error('请提供包含业务日期字段的单条 SELECT。');
+      const after=d=>{const n=new Date(d+'T00:00:00Z');n.setUTCDate(n.getUTCDate()+1);return n.toISOString().slice(0,10);};
+      const substitute=(a,b)=>sql.replace(/\$\{(dt|start_dt|end_dt)\}/g,(_,key)=>`CAST('${key==='end_dt'?after(b):a}' AS DATE)`);
+      const batch=q('bf-mode').value==='batch', id='BF-'+Date.now(), target=bfTarget();
+      const groups=days.map(d=>[d]);
+      const steps=groups.map((group,i)=>{const select=substitute(group[0],group[0]);return {days:group,label:id.toLowerCase().replace('-','_')+'_'+i,sql:`INSERT OVERWRITE TABLE ${target}\nPARTITION (${group.map(partition).join(', ')})\nWITH LABEL ${id.toLowerCase().replace('-','_')}_${i}\n${select};`};});
+      bfChecked={id,tags:j.tags,jobId:j.id,name:j.name,version:v.number,target,days,steps,batch,environment:q('bf-env').value};
+      q('bf-step-search').value='';q('bf-step-search').disabled=false;q('bf-step-field').hidden=false;filterBackfillSteps();q('bf-submit').disabled=false;
+      q('bf-feedback').textContent=`原型检查通过，${days.length} 个分区。实际执行前需查 Doris 分区、结构和 EXPLAIN；演示按 pYYYYMMDD 展示。`;
+    } catch(error){q('bf-feedback').textContent=error.message;}
+  }
+  function filterBackfillSteps(){
+    if(!bfChecked)return;
+    const search=q('bf-step-search').value.trim(),previous=q('bf-step').value;
+    const matches=bfChecked.steps.map((step,index)=>({step,index})).filter(({step})=>step.days[0].includes(search));
+    q('bf-step').replaceChildren(...matches.map(({step,index})=>option(step.days[0],String(index))));
+    if(matches.some(x=>String(x.index)===previous))q('bf-step').value=previous;
+    q('bf-step').disabled=!matches.length;
+    q('bf-step-count').textContent=bfChecked.batch?`批次请求包含 ${bfChecked.steps.length} 条独立 SQL，匹配 ${matches.length} 个日期。各条 SQL 独立记录结果；搜索不改变提交范围。`:`匹配 ${matches.length} / ${bfChecked.steps.length} 个日期。搜索仅切换预览，不改变回填范围。`;
+    showBackfillStep();
+  }
+  function showBackfillStep(){const value=q('bf-step').value;const step=bfChecked&&value!==''?bfChecked.steps[Number(value)]:null;q('bf-preview').textContent=step?step.sql:'没有匹配的日期，请修改搜索条件。';q('bf-preview').hidden=false;}
+  function submitBackfill(){if(!bfChecked)return;const run={...bfChecked,type:'backfill',status:'SUCCESS',time:timestamp()};state.runs.unshift(run);save();bfChecked=null;q('bf-submit').disabled=true;q('run-search').value='';q('run-status').value='';refreshRunJobs();q('run-job').value=run.jobId;q('run-type').value='backfill';show('runs');}
+  function renderReleases(){const keyword=q('release-search').value.trim().toLowerCase(),day=q('release-date').value;const matches=state.releases.filter(r=>[r.name,'v'+r.version,r.publishNote||'',r.rollbackFrom?'回滚 v'+r.rollbackFrom:'',r.nativeId||'',r.native||'',r.target||state.jobs.find(j=>j.id===r.jobId)?.target||''].some(v=>String(v).toLowerCase().includes(keyword))&&(!day||r.time.startsWith(day))&&tagMatches(r.tags,q('release-tag').value));q('releases').replaceChildren(...matches.map(r=>{const e=node('section','','dj-panel dj-pad');e.append(node('h2',r.name+' · v'+r.version),node('p',r.time+' · 模拟发布成功'+(r.rollbackFrom?' · 回滚来源 v'+r.rollbackFrom:''),'dj-feedback'));e.append(tagBadges(r.tags,true),node('p','目标表：'+(r.target||state.jobs.find(j=>j.id===r.jobId)?.target||'未记录'),'dj-feedback'));if(r.publishNote)e.append(node('p','发布备注：'+r.publishNote,'dj-feedback'));const d=node('details','','dj-detail');d.append(node('summary','版本详情'),node('pre',r.ddl,'dj-code-view'));e.append(d);return e;}));if(!matches.length)q('releases').append(node('p',state.releases.length?'没有符合搜索条件的发布记录。':'暂无发布记录。编辑 Job 并验证后，可发布新版本。','dj-panel dj-pad dj-muted'));}
+  function renderRuns(){
+    const search=q('run-search').value.trim().toLowerCase(),type=q('run-type').value;
+    const tasks=[{jobId:'job-1',name:'每日汇总任务',target:'dws.metric_daily',type:'task',status:'SUCCESS',time:'2026-11-24 02:00:03',nativeId:'8401'},{jobId:'job-2',name:'每小时聚合',target:'dws.aggregate_hourly',type:'task',status:'FAILED',time:'2026-11-24 01:00:01',nativeId:'8402'}];
+    const entries=[...state.runs,...tasks].filter(r=>(!type||r.type===type)&&(r.name+' '+r.target).toLowerCase().includes(search)&&tagMatches(r.tags,q('runs-tag').value)&&(!q('run-job').value||r.jobId===q('run-job').value)&&(!q('run-status').value||r.status===q('run-status').value));
+    q('runs').replaceChildren(...entries.map(r=>{const e=node('section','','dj-panel dj-pad'),h=node('div','','dj-section-head');h.append(node('h2',r.name+' · '+(r.id||'Doris Task')),node('span',({SUCCESS:'成功',FAILED:'失败',PARTIAL_FAILURE:'部分失败',PENDING_CONFIRMATION:'待确认',RUNNING:'执行中',QUEUED:'未执行'}[r.status]||r.status),'dj-badge '+(r.status==='SUCCESS'?'dj-green':'dj-neutral')));e.append(h,tagBadges(r.tags,true),node('p',r.target+' · '+r.time+(r.version?' · v'+r.version:' · Job ID '+r.nativeId),'dj-feedback'));if(r.steps){const d=node('details','','dj-detail');d.append(node('summary','分区明细与执行 SQL'));renderRunDetail(r,d);e.append(d);}if(r.status==='FAILED'&&!r.steps)e.append(node('p','来源分区未就绪（模拟）','dj-error'));return e;}));if(!entries.length)q('runs').append(node('p','没有符合条件的执行记录。','dj-panel dj-pad dj-muted'));
+  }
+  all('[data-view]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.view)));
+  q('new').addEventListener('click',()=>openEditor());
+  ['search','target-filter'].forEach(id=>q(id).addEventListener('input',renderJobs));['status','sort','created-filter'].forEach(id=>q(id).addEventListener('change',renderJobs));
+  q('reload').addEventListener('click',()=>{renderJobs();q('notice').textContent='已重载演示列表。尚未连接 Doris。';});
+  q('reload-tables').addEventListener('click',()=>{refreshTables();invalidateDraft();q('editor-feedback').textContent='已重载演示表列表。尚未连接 Doris。';});
+  ['name','table','date-column','compute','raw','interval','at','starts','ends'].forEach(id=>q(id).addEventListener('input',invalidateDraft));
+  q('table').addEventListener('change',()=>{const m=metadata.find(m=>m.name===q('table').value);if(m&&!editId&&q('authoring').value==='template'){q('compute').value=m.sql;q('date-column').value=m.date;}invalidateDraft();});
+  ['authoring','schedule'].forEach(id=>q(id).addEventListener('change',toggleEditor));q('unit').addEventListener('change',invalidateDraft);
+  q('use-template').addEventListener('click',()=>{const d=readDraft();d.mode='template';q('raw').value=buildDDL(d,'my_job');invalidateDraft();});
+  q('validate-job').addEventListener('click',validateJob);q('publish').addEventListener('click',publish);
+  ['bf-search','bf-table','bf-tag'].forEach(id=>q(id).addEventListener('input',()=>filterBackfill()));q('bf-job').addEventListener('change',loadBackfillJob);['bf-version','bf-template'].forEach(id=>q(id).addEventListener('change',loadBackfillSource));
+  ['bf-start','bf-end','bf-env','bf-mode'].forEach(id=>q(id).addEventListener('change',invalidateBackfill));q('bf-sql').addEventListener('input',invalidateBackfill);q('bf-step-search').addEventListener('input',filterBackfillSteps);q('bf-step').addEventListener('change',showBackfillStep);q('bf-validate').addEventListener('click',previewBackfill);
+  q('bf-submit').addEventListener('click',()=>{if(!bfChecked)return;if(bfChecked.environment==='prod')ask('确认正式回填',`将回刷 ${bfChecked.name} 的 ${bfChecked.target}，覆盖 ${bfChecked.days.length} 个分区。`,submitBackfill);else submitBackfill();});
+  q('confirm-name').addEventListener('input',()=>q('confirm-ok').disabled=confirmationName!==q('confirm-name').value);
+  q('confirm-ok').addEventListener('click',()=>{if(confirmationName&&q('confirm-name').value!==confirmationName)return;const action=confirmation;confirmation=null;q('confirm-dialog').close();action?.();});q('confirm-cancel').addEventListener('click',()=>q('confirm-dialog').close());q('confirm-dialog').addEventListener('close',()=>confirmation=null);
+  q('run-search').addEventListener('input',renderRuns);q('run-type').addEventListener('change',renderRuns);q('run-reload').addEventListener('click',()=>{refreshRunJobs();renderRuns();});q('run-job').addEventListener('change',renderRuns);q('run-status').addEventListener('change',renderRuns);
+
+  // 生产接入点：由后端只读 JDBC 执行 SELECT，返回动态列、行、耗时及截断标记。
+  // 原型不将任意 SQL 的输出伪装成真实查询结果。
+  function renderQuery(sql, container) {
+    container.replaceChildren();
+    const normalized=sql.trim().replace(/;\s*$/,'');
+    if(!/^(SELECT|WITH)\b/i.test(normalized)||normalized.includes(';')) throw Error('仅支持单条只读 SELECT / WITH 查询。');
+    const known=metadata.find(m=>normalized.replace(/\s+/g,' ').toLowerCase()===m.sql.replace(/\s+/g,' ').toLowerCase());
+    if(!known) throw Error('当前未连接 Doris，此 SQL 无模拟结果。接入后端后才能执行；不会生成猜测数据。');
+    const date=new Date(Date.now()-86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+    const columns=known.name==='dws.metric_daily'?['biz_date','metric_code','event_count','metric_value']:['biz_date','hour_key','event_count'];
+    const rows=columns.length===4?[[date,'orders',1280,'25600.00'],[date,'payments',952,'18920.50']]:[[date,'08',320],[date,'09',415]];
+    const table=node('table','','dj-partition-table'), head=table.createTHead().insertRow();
+    columns.forEach(c=>{const th=node('th',c);th.scope='col';head.append(th);});
+    const body=table.createTBody();rows.forEach(row=>{const tr=body.insertRow();row.forEach(value=>tr.insertCell().textContent=String(value));});
+    container.append(node('p','模拟结果 · 2 行 · 非 Doris 实际返回数据','dj-feedback'),table);
+  }
+  q('query-sql').value=metadata[0].sql;
+  q('query-run').addEventListener('click',()=>{try{renderQuery(q('query-sql').value,q('query-result'));q('query-note').textContent='示例查询完成（模拟）。';}catch(e){q('query-result').replaceChildren();q('query-note').textContent=e.message;}});
+  q('query-sql').addEventListener('input',()=>{q('query-result').replaceChildren();q('query-note').textContent='SQL 已修改，请重新执行。';});
+  q('trial').addEventListener('click',()=>{
+    if(!checkedDraft)return;
+    trialSnapshot=null;q('publish').disabled=true;q('trial-confirm').checked=false;q('trial-result').hidden=true;
+    try{const d=JSON.parse(checkedDraft);renderQuery(d.compute,q('trial-table'));q('trial-sql').textContent=d.compute;q('trial-result').hidden=false;trialSnapshot=checkedDraft;q('editor-feedback').textContent='已展示模拟查询结果，请核对后勾选确认。';}
+    catch(e){q('editor-feedback').textContent=e.message;}
+  });
+  q('trial-confirm').addEventListener('change',()=>q('publish').disabled=!(q('trial-confirm').checked&&trialSnapshot===checkedDraft&&checkedDraft));
+
+
+  function openHistory(id) {
+    const j=state.jobs.find(j=>j.id===id);if(!j)return;
+    q('history-title').textContent=j.name+' · 版本历史';
+    q('history-list').replaceChildren(...j.versions.slice().reverse().map(v=>{
+      const e=node('section','','dj-panel dj-pad');e.append(node('h2','v'+v.number+(v.number===j.version?' · 当前生效':'')),node('p',(v.published||'')+(v.rollbackFrom?' · 回滚来源 v'+v.rollbackFrom:''),'dj-feedback'));
+      const differences=node('dl','','dj-facts');differences.append(fact('历史调度',scheduleLabel(v)),fact('当前调度',scheduleLabel(current(j))),fact('历史目标',v.target||j.target));e.append(differences);
+      if(v.publishNote)e.append(node('p','发布备注：'+v.publishNote,'dj-feedback'));
+      const compare=node('details','','dj-detail');compare.append(node('summary','比较历史与当前 SQL'),node('p','历史 SQL','dj-feedback'),node('pre',v.compute,'dj-code-view'),node('p','当前 SQL','dj-feedback'),node('pre',current(j).compute,'dj-code-view'));e.append(compare);
+      if(v.number!==j.version)e.append(button('回滚到此版本',()=>openEditor(j.id,v.number),true));
+      return e;
+    }));show('history');
+  }
+
+
+  function renderRunDetail(run,details){
+    const cached=runDetailState.get(run.id)||{status:'',date:'',open:false};runDetailState.set(run.id,cached);details.open=cached.open;
+    details.addEventListener('toggle',()=>cached.open=details.open);
+    const controls=node('div','','dj-fields');controls.style.marginTop='12px';
+    const statusLabel=node('label','执行状态'),status=document.createElement('select');
+    for(const [value,label] of [['','全部状态'],['SUCCESS','成功'],['FAILED','失败'],['PENDING_CONFIRMATION','待确认'],['QUEUED','未执行']])status.append(option(label,value));status.value=cached.status;status.setAttribute('aria-label','筛选执行状态');statusLabel.append(status);
+    const dateLabel=node('label','搜索调度／业务日期'),date=document.createElement('input');date.type='search';date.setAttribute('aria-label','搜索明细调度日期');date.placeholder='例如 2026-11、11-18';date.value=cached.date;dateLabel.append(date);controls.append(statusLabel,dateLabel);
+    const summary=node('p','','dj-feedback'),list=node('div','','dj-stack');details.append(controls,summary,list);
+    const names={SUCCESS:'成功',FAILED:'失败',PENDING_CONFIRMATION:'待确认',QUEUED:'未执行'};
+    function update(){
+      cached.status=status.value;cached.date=date.value;
+      const steps=run.steps.map(step=>({...step,status:step.status||'SUCCESS'}));
+      const matches=steps.filter(step=>(!status.value||step.status===status.value)&&step.days.some(day=>day.includes(date.value.trim())));
+      const counts=Object.keys(names).map(key=>names[key]+' '+steps.filter(s=>s.status===key).length).join(' · ');
+      summary.textContent=counts+' · 当前匹配 '+matches.length+' / '+steps.length+' 条';
+      list.replaceChildren(...matches.map(step=>{
+        const panel=node('section','','dj-panel dj-pad'),head=node('div','','dj-section-head');head.append(node('h2','调度／业务日期 '+step.days.join('、')),node('span',names[step.status]||step.status,'dj-badge '+(step.status==='SUCCESS'?'dj-green':'dj-neutral')));panel.append(head,node('p','Label：'+step.label,'dj-feedback'),node('p','请求 ID：'+run.id+' · 尝试 '+(step.attempt||1)+' · '+(step.finishedAt||run.time),'dj-feedback'));
+        if(step.error){panel.append(node('h2','Doris 返回信息（模拟）'),node('p','以下为示意错误，并非连接真实 Doris 得到的返回。','dj-feedback'),node('pre',JSON.stringify(step.error,null,2),'dj-code-view'));}
+        if(step.status==='PENDING_CONFIRMATION')panel.append(node('p','连接超时不等于执行失败。后台须按 Label 查回执行结果，确认前不可重试。','dj-feedback'));
+        const sql=node('details','','dj-detail');sql.append(node('summary','实际提交 SQL（模拟）'),node('pre',step.sql,'dj-code-view'));panel.append(sql);
+        if(step.error){const log=node('details','','dj-detail');log.open=step.status==='FAILED';log.append(node('summary','完整失败日志（示例，已脱敏）'),node('pre',[
+          '[提交] '+run.time+' request_id='+run.id+' attempt='+(step.attempt||1),
+          '[目标] '+run.target+' partition='+step.days.map(partition).join(','),
+          '[关联] label='+step.label,
+          '[执行 SQL]\n'+step.sql,
+          '[返回来源] '+step.error.source,
+          '[JDBC] errorCode='+step.error.errorCode+' SQLState='+step.error.sqlState,
+          '[原始错误全文] '+step.error.message,
+          '[最终状态] '+step.status,
+          '[处理建议] '+step.error.hint,
+          '说明：以上日志为默认示例，不是 Doris 实际执行结果。'
+        ].join('\n'),'dj-code-view'));panel.append(log);}return panel;
+      }));if(!matches.length)list.append(node('p','没有匹配的日期或执行状态。','dj-muted'));
+    }
+    status.addEventListener('change',update);date.addEventListener('input',update);update();
+  }
+  function seedFailureExample(){
+    if(state.runs.some(r=>r.id==='BF-EXAMPLE-001'))return;
+    const j=state.jobs[0];if(!j){q('runs').replaceChildren(node('p','请先新增一个 Job。','dj-panel dj-pad'));return;}
+    const id='BF-EXAMPLE-001',days=['2026-11-17','2026-11-18','2026-11-19'];
+    const steps=days.map((day,i)=>({days:[day],label:'bf_demo_'+Date.now()+'_'+i,attempt:1,status:['SUCCESS','FAILED','PENDING_CONFIRMATION'][i],sql:`INSERT OVERWRITE TABLE ${j.target}\nPARTITION (${partition(day)})\n${current(j).compute.replace(/DATE_SUB\(CURRENT_DATE\(\),\s*INTERVAL\s+1\s+DAY\)/gi,"CAST('"+day+"' AS DATE)").replace(/CURRENT_DATE\(\)/gi,"CAST('"+day+"' AS DATE)")};`,finishedAt:timestamp(),error:i===1?{source:'SIMULATED_DORIS_JDBC',errorCode:1105,sqlState:'HY000',message:`errCode = 2, detailMessage = Unknown partition '${partition(day)}' in table '${j.target}'`,hint:'示例：目标分区不存在，请核对分区元数据。'}:i===2?{source:'SIMULATED_JDBC_CLIENT',errorCode:null,sqlState:'08000',message:'Read timed out; execution outcome is not confirmed.',hint:'客户端超时，尚未获得 Doris 最终结果。'}:null}));
+    const run={id,tags:j.tags,jobId:j.id,name:j.name,version:j.version,target:j.target,days,steps,batch:true,type:'backfill',status:'PARTIAL_FAILURE',time:timestamp()};state.runs.unshift(run);runDetailState.set(id,{status:'',date:'',open:true});save();
+  }
+
+  q('release-search').addEventListener('input',renderReleases);q('release-date').addEventListener('change',renderReleases);
+
+  function tagName(t){return state.tags.find(x=>x.id===t.id)?.name||t.name;}
+  function tagMatches(tags,query){const value=query.trim().toLowerCase();return !value||(tags||[]).some(t=>(tagName(t)+' '+t.name).toLowerCase().includes(value));}
+  function tagBadges(tags,historical=false){const box=node('div','','dj-actions');for(const t of tags||[])box.append(node('span',historical?t.name:tagName(t),'dj-badge dj-violet'));return box;}
+  function refreshTagOptions(){q('tag-options').replaceChildren(...state.tags.filter(t=>t.active).map(t=>option(t.name,t.name)));}
+  function renderEditTags(){const search=q('edit-tag-search').value.trim().toLowerCase();const tags=state.tags.filter(t=>selectedTags.has(t.id)||(t.active&&search&&t.name.toLowerCase().includes(search)));q('edit-tags').replaceChildren(...tags.map(t=>{const label=node('label'),input=document.createElement('input');input.type='checkbox';input.checked=selectedTags.has(t.id);input.addEventListener('change',()=>{if(input.checked)selectedTags.add(t.id);else selectedTags.delete(t.id);renderEditTags();});label.style.display='flex';label.append(input,node('span',t.name+(t.active?'':'（已停用，保留关联）')));return label;}));if(!tags.length&&search)q('edit-tags').append(node('p','没有匹配标签，可到标签管理新增。','dj-muted'));}
+  function renderTags(){const search=q('tag-search').value.trim().toLowerCase();q('tag-list').replaceChildren(...state.tags.filter(t=>t.name.toLowerCase().includes(search)).map(t=>{const e=node('section','','dj-panel dj-pad'),input=document.createElement('input');input.type='text';input.value=t.name;input.maxLength=40;input.setAttribute('aria-label','编辑标签 '+t.name);const usage=state.jobs.filter(j=>(j.tags||[]).some(x=>x.id===t.id)).length;e.append(input,node('p',(t.active?'使用中':'已停用')+' · '+usage+' 个 Job','dj-feedback'),button('保存名称',()=>{const name=input.value.trim();if(!name||state.tags.some(x=>x.id!==t.id&&x.name.toLowerCase()===name.toLowerCase())){q('tag-feedback').textContent='名称不能为空或与已有标签重复。';return;}t.name=name;save();refreshTagOptions();renderTags();}),button(t.active?'停用':'启用',()=>{t.active=!t.active;save();refreshTagOptions();renderTags();}));e.append(button('删除',()=>ask('删除标签',`删除“${t.name}”将解除 ${usage} 个 Job 的当前关联；历史发布和执行记录中的标签快照仍保留。确认删除？`,()=>{state.jobs.forEach(j=>j.tags=(j.tags||[]).filter(x=>x.id!==t.id));state.tags=state.tags.filter(x=>x.id!==t.id);selectedTags.delete(t.id);save();refreshTagOptions();renderTags();})),button('查看引用 Job（'+usage+'）',()=>openTagReferences(t)));return e;}));}
+  q('tag-add').addEventListener('click',()=>{const name=q('tag-new').value.trim();if(!name||state.tags.some(t=>t.name.toLowerCase()===name.toLowerCase())){q('tag-feedback').textContent='名称不能为空或重复；已有标签可直接启用。';return;}state.tags.push({id:'tag-'+Date.now(),name,active:true});save();q('tag-new').value='';q('tag-feedback').textContent='标签已新增。';refreshTagOptions();renderTags();});
+  q('tag-search').addEventListener('input',renderTags);q('edit-tag-search').addEventListener('input',renderEditTags);
+  q('jobs-tag').addEventListener('input',renderJobs);q('release-tag').addEventListener('input',renderReleases);q('runs-tag').addEventListener('input',renderRuns);
+
+
+  function refreshRunJobs(){const previous=q('run-job').value,choices=new Map(state.jobs.map(j=>[j.id,j.name]));for(const r of state.runs)if(r.jobId&&!choices.has(r.jobId))choices.set(r.jobId,r.name+'（历史任务）');q('run-job').replaceChildren(option('全部任务',''),...Array.from(choices,([id,name])=>option(name,id)));if(choices.has(previous))q('run-job').value=previous;}
+  function openTagReferences(tag){
+    const details=node('div');const jobs=state.jobs.filter(j=>(j.tags||[]).some(t=>t.id===tag.id));q('tag-refs-title').textContent=tag.name+' · 引用 Job（'+jobs.length+'）';
+    const input=document.createElement('input');input.type='search';input.placeholder='搜索引用的 Job 名称或目标表';input.setAttribute('aria-label','搜索标签 '+tag.name+' 的引用 Job');
+    const list=node('div','','dj-stack');details.append(input,list);
+    function update(){const search=input.value.trim().toLowerCase(),matches=jobs.filter(j=>(j.name+' '+j.target).toLowerCase().includes(search));list.replaceChildren(...matches.map(j=>{const row=node('section','','dj-panel dj-pad');row.append(node('h2',j.name),node('p',j.target+' · v'+j.version+' · '+j.status,'dj-feedback'),button('编辑 Job',()=>{q('tag-refs-dialog').close();openEditor(j.id);}),button('查看执行记录',()=>{q('run-search').value='';q('run-type').value='';q('run-status').value='';q('runs-tag').value='';q('tag-refs-dialog').close();refreshRunJobs();q('run-job').value=j.id;show('runs');}));return row;}));if(!matches.length)list.append(node('p',jobs.length?'没有符合条件的引用 Job。':'暂无 Job 引用该标签。','dj-feedback'));}
+    input.addEventListener('input',update);update();q('tag-refs-body').replaceChildren(details);q('tag-refs-dialog').showModal();
+  }
+
+  q('tag-refs-close').addEventListener('click',()=>q('tag-refs-dialog').close());
+  seedFailureExample();refreshTables();show('jobs');
+})();
+
+</script></body></html>

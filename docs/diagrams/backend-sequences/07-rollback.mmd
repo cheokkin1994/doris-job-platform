@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 读取 Job 历史版本
+    B->>M: 读取已发布配置与标签快照
+    B-->>F: 返回历史 SQL 和调度
+    F->>F: 选历史配置，调整过期时间并填写备注
+    F->>B: 重新验证并试跑，携带 rollbackFrom
+    B->>D: 检查计划并执行只读计算查询
+    F->>B: 核对结果后确认发布
+    B->>M: 保存 ROLLBACK 请求及来源版本
+    B->>D: 复用发布流程替换原生调度
+    B->>M: 激活新版本并保存回滚来源
+    B-->>F: 在发布记录展示回滚发布结果

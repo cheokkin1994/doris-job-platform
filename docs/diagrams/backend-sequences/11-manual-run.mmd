@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 请求当前生效版本的立即执行预览
+    B->>M: 读取版本与原生绑定
+    B->>D: EXPLAIN 校验保存的 SQL
+    B-->>F: 返回完整 INSERT、Label 和限时 token
+    F->>B: 二次确认后提交 token 与请求键
+    B->>M: 登记 MANUAL_RUN，保存精确 SQL 与 submitted=false
+    B->>D: 确认无活动 Task；按需暂停原调度并再次检查
+    B->>M: 提交前保存步骤与 submitted=true
+    B->>D: 仅提交一次保存的 INSERT
+    Note over F,D: 超时分支：保持 RUNNING，按 Label 查 SHOW LOAD，不重发
+    B->>M: 保存终态、错误码及 SQLState
+    B->>D: 结果确认后恢复本次暂停的原调度

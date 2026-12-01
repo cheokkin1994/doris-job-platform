@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 新增、改名、启停或查询标签引用
+    B->>M: 校验名称；读写 tag_definition／job_tag
+    B-->>F: 返回标签或当前引用 Job
+    Note over F,D: 任务标签分支：选择标签后点击保存任务标签
+    F->>B: 提交标签 ID、baseVersion 与请求键
+    B->>M: 登记 TAG_UPDATE；锁定 Job 校验基线
+    B->>M: 同一事务更新 job_tag 并记成功
+    B-->>F: 刷新当前标签，不发布版本
+    Note over F,D: 删除标签分支：先删当前关联再删定义，历史快照保留

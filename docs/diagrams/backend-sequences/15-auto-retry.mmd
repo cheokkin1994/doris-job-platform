@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    B->>M: 读取当前任务与已有 TASK_RETRY 请求
+    B->>D: 查询当日 Task，识别最新 FAILED
+    B->>M: 按原生 Job ID 和 Task ID 去重登记重跑
+    B->>D: 核对原 Job、版本、活动 Task；按需暂停原调度
+    B->>B: 检查跨日风险并等待配置的重跑间隔
+    B->>M: 先保存尝试号、预留名称和 CREATE SQL
+    B->>D: CREATE 一次性 AT CURRENT_TIMESTAMP 重跑 Job
+    B->>D: 按预留名称查 Job 与 Task 结果
+    B->>M: 保存尝试结果；失败时在次数上限内安排后续尝试
+    B->>D: 完成或停止后恢复本次暂停的原调度
+    Note over F,D: 版本变更、已有更新 Task 或相对日期跨日时停止旧 Task 补跑

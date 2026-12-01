@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>F: 展示影响并确认操作
+    F->>B: 提交 Job ID、动作与请求键
+    B->>M: 查重并登记操作，检查冲突请求
+    B-->>F: 返回平台请求 ID
+    B->>D: 同时核对原生 ID 与名称
+    B->>D: 读取并保存原 Job Task
+    B->>M: 保存 Task 快照
+    B->>D: PAUSE／RESUME JOB，随后查状态
+    B->>M: 确认目标状态后记 SUCCEEDED
+    Note over F,D: 效果未知时保存待确认；用户核对后再决定下一步

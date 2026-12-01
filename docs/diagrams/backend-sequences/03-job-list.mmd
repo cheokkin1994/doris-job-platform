@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 请求 Job 清单或指定详情
+    B->>M: 读取定义、版本、标签、绑定
+    M-->>B: 返回已保存任务及状态
+    Note over F,D: 可选分支：只有 reload=true 的列表请求查询远端
+    B->>D: 查询 JOBS(type=insert)
+    D-->>B: 返回原生 ID、名称及状态
+    B->>B: 按原生 ID 合并当前状态
+    B-->>F: 返回任务、原生信息或查询告警

@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>F: 输入完整 Job 名称，确认删除影响
+    F->>B: 提交 DELETE、confirmName 与请求键
+    B->>M: 检查名称、请求去重和操作冲突
+    Note over F,D: 草稿分支：仅写 DELETE 成功记录，流程结束，不访问 Doris
+    B->>M: 保存草稿逻辑删除结果及历史配置
+    Note over F,D: 已发布分支：记录请求后交后台处理
+    B->>D: 核对 ID／名称并读取 Task
+    B->>M: 保存 Task 与原生绑定信息
+    B->>D: DROP JOB；确认原 ID 消失
+    B->>M: 退役绑定并完成 DELETE 请求
+    B-->>F: 默认清单隐藏已删除项，历史仍可查

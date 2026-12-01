@@ -1,0 +1,1089 @@
+[
+  {
+    "key": "01-login",
+    "title": "登录与会话验证",
+    "api": "GET /api/login-csrf；POST /login；GET /api/session",
+    "rows": [
+      [
+        "F",
+        "B",
+        "获取登录 CSRF 凭证"
+      ],
+      [
+        "B",
+        "F",
+        "返回参数名与令牌"
+      ],
+      [
+        "F",
+        "B",
+        "提交账号、密码与 CSRF"
+      ],
+      [
+        "B",
+        "B",
+        "Spring Security 校验配置账号"
+      ],
+      [
+        "N",
+        "N",
+        "分支：失败跳回登录页；成功建立会话"
+      ],
+      [
+        "B",
+        "F",
+        "重定向到平台首页"
+      ],
+      [
+        "F",
+        "B",
+        "读取当前会话"
+      ],
+      [
+        "B",
+        "F",
+        "模式、用户、UTC+8、CSRF 信息"
+      ]
+    ],
+    "rules": "平台账号来自外部配置，不在 MySQL 保存用户密码。prod 要求认证；无密码 demo 可免登录。API 的 Basic 认证兼容保留，浏览器可能自动复用既有凭证。",
+    "code": "SecurityConfig.users/security；PlatformController.session"
+  },
+  {
+    "key": "02-metadata",
+    "title": "库表与字段浏览",
+    "api": "GET /api/databases；GET /api/tables",
+    "rows": [
+      [
+        "F",
+        "B",
+        "请求数据库或库表字段列表"
+      ],
+      [
+        "B",
+        "D",
+        "只读账号 SHOW DATABASES"
+      ],
+      [
+        "D",
+        "B",
+        "返回可见业务库"
+      ],
+      [
+        "B",
+        "D",
+        "查询 information_schema.columns"
+      ],
+      [
+        "D",
+        "B",
+        "返回表名与字段顺序"
+      ],
+      [
+        "B",
+        "F",
+        "返回可搜索的库表字段"
+      ],
+      [
+        "N",
+        "N",
+        "分支：读取或权限失败返回错误，不切换到管理账号"
+      ]
+    ],
+    "rules": "目录只显示只读账号可见对象。元数据不复制到平台库，重载后重新读取 Doris。SQL 查询和版本试跑均使用只读账号。",
+    "code": "JdbcDorisGateway.databases/tables；SqlWorkspace.vue"
+  },
+  {
+    "key": "03-job-list",
+    "title": "Job 列表与详情重载",
+    "api": "GET /api/jobs?reload=true；GET /api/jobs/{id}",
+    "rows": [
+      [
+        "F",
+        "B",
+        "请求 Job 清单或指定详情"
+      ],
+      [
+        "B",
+        "M",
+        "读取定义、版本、标签、绑定"
+      ],
+      [
+        "M",
+        "B",
+        "返回已保存任务及状态"
+      ],
+      [
+        "N",
+        "N",
+        "可选分支：只有 reload=true 的列表请求查询远端"
+      ],
+      [
+        "B",
+        "D",
+        "查询 JOBS(type=insert)"
+      ],
+      [
+        "D",
+        "B",
+        "返回原生 ID、名称及状态"
+      ],
+      [
+        "B",
+        "B",
+        "按原生 ID 合并当前状态"
+      ],
+      [
+        "B",
+        "F",
+        "返回任务、原生信息或查询告警"
+      ]
+    ],
+    "rules": "未发布任务显示草稿；逻辑删除由平台操作记录推导，默认列表隐藏。Doris 查询失败时保留平台数据并返回 warning，不伪装成已成功刷新远端。",
+    "code": "PlatformService.jobs；PlatformStore.jobs/job"
+  },
+  {
+    "key": "04-validation",
+    "title": "新增编辑与验证草稿保存",
+    "api": "POST /api/jobs/validate",
+    "rows": [
+      [
+        "F",
+        "B",
+        "提交名称、目标、SQL、调度及基线版本"
+      ],
+      [
+        "B",
+        "B",
+        "SqlPolicy 规范化与语法检查"
+      ],
+      [
+        "B",
+        "D",
+        "读取目标字段并 EXPLAIN SELECT"
+      ],
+      [
+        "B",
+        "D",
+        "管理连接 EXPLAIN INSERT"
+      ],
+      [
+        "N",
+        "N",
+        "分支：任一校验失败立即返回，不保存本次新草稿"
+      ],
+      [
+        "B",
+        "M",
+        "校验目标表归属；锁定已有 Job"
+      ],
+      [
+        "B",
+        "M",
+        "新增 Job 或保存 job_version 草稿"
+      ],
+      [
+        "M",
+        "B",
+        "返回 version_id；version_no=NULL"
+      ],
+      [
+        "B",
+        "F",
+        "返回验证 token、规范化配置和 DDL"
+      ]
+    ],
+    "rules": "每次验证成功都会新增一条验证草稿，即使内容相同也不覆盖旧草稿。version_id 是记录主键，正式 version_no 只有发布成功才分配。验证不 CREATE JOB、不 INSERT 业务表。",
+    "code": "PlatformService.validate；PlatformStore.saveValidated"
+  },
+  {
+    "key": "05-query",
+    "title": "自助查询与版本试跑",
+    "api": "POST /api/queries；GET /api/queries/{id}；DELETE /api/queries/{id}",
+    "rows": [
+      [
+        "F",
+        "B",
+        "提交 SELECT 或 versionId 与 token"
+      ],
+      [
+        "N",
+        "N",
+        "试跑分支：从 MySQL 读取已验证版本，使用保存的计算 SQL"
+      ],
+      [
+        "B",
+        "M",
+        "核对试跑凭证与版本配置"
+      ],
+      [
+        "B",
+        "B",
+        "检查只读语法；登记内存查询并排队"
+      ],
+      [
+        "B",
+        "F",
+        "返回 queryId 与 RUNNING"
+      ],
+      [
+        "B",
+        "D",
+        "只读连接执行 SELECT"
+      ],
+      [
+        "D",
+        "B",
+        "结果行、字段或错误"
+      ],
+      [
+        "B",
+        "B",
+        "更新内存结果与终态"
+      ],
+      [
+        "F",
+        "B",
+        "轮询查询状态与结果"
+      ],
+      [
+        "B",
+        "F",
+        "返回结果、截断信息及执行错误"
+      ],
+      [
+        "N",
+        "N",
+        "取消分支：标记 CANCELLED，再取消 Statement 与 Future"
+      ]
+    ],
+    "rules": "普通自助查询跳过版本读取。查询结果缓存在内存，清理策略以 10 分钟为基准，服务重启后不能继续复用；不默认写入 MySQL。发布必须使用仍有效、成功且 SQL 与版本一致的试跑结果。",
+    "code": "QueryService.start/get/cancel/confirmable"
+  },
+  {
+    "key": "06-publish",
+    "title": "版本发布与原生调度替换",
+    "api": "POST /api/jobs/publish",
+    "rows": [
+      [
+        "F",
+        "B",
+        "提交版本、token、queryId、确认、备注与请求键"
+      ],
+      [
+        "B",
+        "M",
+        "按操作者和请求键查重；检查版本基线"
+      ],
+      [
+        "B",
+        "B",
+        "检查试跑有效性、调度、标签与确认"
+      ],
+      [
+        "B",
+        "M",
+        "登记 PUBLISH 请求 QUEUED"
+      ],
+      [
+        "B",
+        "F",
+        "返回 requestId，页面跟踪结果"
+      ],
+      [
+        "N",
+        "N",
+        "后台分支：已有旧调度才执行暂停与删除"
+      ],
+      [
+        "B",
+        "D",
+        "读取旧 Job 与 Task，必要时 PAUSE"
+      ],
+      [
+        "B",
+        "M",
+        "保存 Task 快照与操作步骤"
+      ],
+      [
+        "B",
+        "D",
+        "确认无活动 Task 后 DROP 旧 Job"
+      ],
+      [
+        "B",
+        "D",
+        "CREATE 新 Job，再按预留名称查回"
+      ],
+      [
+        "B",
+        "M",
+        "事务激活版本、绑定与标签；分配正式版本号"
+      ],
+      [
+        "B",
+        "M",
+        "更新请求为 SUCCEEDED"
+      ],
+      [
+        "N",
+        "N",
+        "失败或效果未知：保存 FAILED／PENDING_CONFIRMATION，不虚报成功"
+      ]
+    ],
+    "rules": "激活版本与最终请求状态是相邻的数据库更新，不构成 MySQL 与 Doris 的跨库事务。旧调度已删除而新建未确认时保留待确认并提示人工核对；当前没有按旧定义自动重建的完整补偿流程。重复点击返回已登记请求，不再次下发。",
+    "code": "PlatformService.publish/enqueue/reconcile；PlatformStore.activate"
+  },
+  {
+    "key": "07-rollback",
+    "title": "历史版本回滚",
+    "api": "版本历史选择 → POST /api/jobs/validate → /api/queries → /api/jobs/publish",
+    "rows": [
+      [
+        "F",
+        "B",
+        "读取 Job 历史版本"
+      ],
+      [
+        "B",
+        "M",
+        "读取已发布配置与标签快照"
+      ],
+      [
+        "B",
+        "F",
+        "返回历史 SQL 和调度"
+      ],
+      [
+        "F",
+        "F",
+        "选历史配置，调整过期时间并填写备注"
+      ],
+      [
+        "F",
+        "B",
+        "重新验证并试跑，携带 rollbackFrom"
+      ],
+      [
+        "B",
+        "D",
+        "检查计划并执行只读计算查询"
+      ],
+      [
+        "F",
+        "B",
+        "核对结果后确认发布"
+      ],
+      [
+        "B",
+        "M",
+        "保存 ROLLBACK 请求及来源版本"
+      ],
+      [
+        "B",
+        "D",
+        "复用发布流程替换原生调度"
+      ],
+      [
+        "B",
+        "M",
+        "激活新版本并保存回滚来源"
+      ],
+      [
+        "B",
+        "F",
+        "在发布记录展示回滚发布结果"
+      ]
+    ],
+    "rules": "回滚不是把生效版本号直接改回旧值。例如当前 v3 恢复 v1 配置，成功后生成 v4。历史版本不覆盖，已写入的业务数据也不撤销；需要重算数据时另建回填。",
+    "code": "App.vue.openEditor/publish；PlatformService.validate/publish"
+  },
+  {
+    "key": "08-management",
+    "title": "暂停与恢复调度",
+    "api": "POST /api/jobs/{id}/actions，action=PAUSE／RESUME",
+    "rows": [
+      [
+        "F",
+        "F",
+        "展示影响并确认操作"
+      ],
+      [
+        "F",
+        "B",
+        "提交 Job ID、动作与请求键"
+      ],
+      [
+        "B",
+        "M",
+        "查重并登记操作，检查冲突请求"
+      ],
+      [
+        "B",
+        "F",
+        "返回平台请求 ID"
+      ],
+      [
+        "B",
+        "D",
+        "同时核对原生 ID 与名称"
+      ],
+      [
+        "B",
+        "D",
+        "读取并保存原 Job Task"
+      ],
+      [
+        "B",
+        "M",
+        "保存 Task 快照"
+      ],
+      [
+        "B",
+        "D",
+        "PAUSE／RESUME JOB，随后查状态"
+      ],
+      [
+        "B",
+        "M",
+        "确认目标状态后记 SUCCEEDED"
+      ],
+      [
+        "N",
+        "N",
+        "效果未知时保存待确认；用户核对后再决定下一步"
+      ]
+    ],
+    "rules": "草稿不可暂停或恢复。操作对象按当前绑定的 ID 和名称核对，不能仅凭用户输入名称操作。该流程不增加版本，也不修改业务 SQL。",
+    "code": "PlatformService.action；JdbcDorisGateway.action"
+  },
+  {
+    "key": "09-delete",
+    "title": "删除已发布 Job 与删除草稿",
+    "api": "POST /api/jobs/{id}/actions，action=DELETE",
+    "rows": [
+      [
+        "F",
+        "F",
+        "输入完整 Job 名称，确认删除影响"
+      ],
+      [
+        "F",
+        "B",
+        "提交 DELETE、confirmName 与请求键"
+      ],
+      [
+        "B",
+        "M",
+        "检查名称、请求去重和操作冲突"
+      ],
+      [
+        "N",
+        "N",
+        "草稿分支：仅写 DELETE 成功记录，流程结束，不访问 Doris"
+      ],
+      [
+        "B",
+        "M",
+        "保存草稿逻辑删除结果及历史配置"
+      ],
+      [
+        "N",
+        "N",
+        "已发布分支：记录请求后交后台处理"
+      ],
+      [
+        "B",
+        "D",
+        "核对 ID／名称并读取 Task"
+      ],
+      [
+        "B",
+        "M",
+        "保存 Task 与原生绑定信息"
+      ],
+      [
+        "B",
+        "D",
+        "DROP JOB；确认原 ID 消失"
+      ],
+      [
+        "B",
+        "M",
+        "退役绑定并完成 DELETE 请求"
+      ],
+      [
+        "B",
+        "F",
+        "默认清单隐藏已删除项，历史仍可查"
+      ]
+    ],
+    "rules": "删除针对调度或未发布的平台草稿，不删除结果表、业务数据、版本或 Task 快照。DROP 结果未知时保持待确认。当前确认逻辑以原 ID 为依据，不在结果未知时继续删除同名的新对象。",
+    "code": "PlatformService.action/reconcile；PlatformStore.retire/jobs"
+  },
+  {
+    "key": "10-tags",
+    "title": "标签维护与任务标签独立保存",
+    "api": "/api/tags；/api/tags/{id}/jobs；PUT /api/jobs/{id}/tags",
+    "rows": [
+      [
+        "F",
+        "B",
+        "新增、改名、启停或查询标签引用"
+      ],
+      [
+        "B",
+        "M",
+        "校验名称；读写 tag_definition／job_tag"
+      ],
+      [
+        "B",
+        "F",
+        "返回标签或当前引用 Job"
+      ],
+      [
+        "N",
+        "N",
+        "任务标签分支：选择标签后点击保存任务标签"
+      ],
+      [
+        "F",
+        "B",
+        "提交标签 ID、baseVersion 与请求键"
+      ],
+      [
+        "B",
+        "M",
+        "登记 TAG_UPDATE；锁定 Job 校验基线"
+      ],
+      [
+        "B",
+        "M",
+        "同一事务更新 job_tag 并记成功"
+      ],
+      [
+        "B",
+        "F",
+        "刷新当前标签，不发布版本"
+      ],
+      [
+        "N",
+        "N",
+        "删除标签分支：先删当前关联再删定义，历史快照保留"
+      ]
+    ],
+    "rules": "标签流程不调用 Doris。停用只禁止新增关联，当前 Job 已关联项可保留。当前 deleteTag 只做 MySQL 删除事务，没有独立的标签删除 operation_request；不把未实现的审计画入当前时序。",
+    "code": "PlatformStore.saveTag/deleteTag/saveJobTags；PlatformService.saveTags"
+  },
+  {
+    "key": "11-manual-run",
+    "title": "立即执行与结果未知核对",
+    "api": "POST /api/jobs/{id}/run-preview；POST /api/jobs/{id}/run",
+    "rows": [
+      [
+        "F",
+        "B",
+        "请求当前生效版本的立即执行预览"
+      ],
+      [
+        "B",
+        "M",
+        "读取版本与原生绑定"
+      ],
+      [
+        "B",
+        "D",
+        "EXPLAIN 校验保存的 SQL"
+      ],
+      [
+        "B",
+        "F",
+        "返回完整 INSERT、Label 和限时 token"
+      ],
+      [
+        "F",
+        "B",
+        "二次确认后提交 token 与请求键"
+      ],
+      [
+        "B",
+        "M",
+        "登记 MANUAL_RUN，保存精确 SQL 与 submitted=false"
+      ],
+      [
+        "B",
+        "D",
+        "确认无活动 Task；按需暂停原调度并再次检查"
+      ],
+      [
+        "B",
+        "M",
+        "提交前保存步骤与 submitted=true"
+      ],
+      [
+        "B",
+        "D",
+        "仅提交一次保存的 INSERT"
+      ],
+      [
+        "N",
+        "N",
+        "超时分支：保持 RUNNING，按 Label 查 SHOW LOAD，不重发"
+      ],
+      [
+        "B",
+        "M",
+        "保存终态、错误码及 SQLState"
+      ],
+      [
+        "B",
+        "D",
+        "结果确认后恢复本次暂停的原调度"
+      ]
+    ],
+    "rules": "预览绑定操作者、Job 和生效版本，10 分钟有效。预览后版本变化即拒绝提交。立即执行是真实写入但不增加版本；原本已暂停的调度保持暂停。恢复失败单独记录 resumeError。",
+    "code": "ManualRunService.preview/submit/execute/refresh/restore"
+  },
+  {
+    "key": "12-backfill-preview",
+    "title": "多 Job 回填预览与确认",
+    "api": "GET /api/jobs/{id}/backfill-template；POST /api/backfills/batch-preview；POST /api/backfills/batch",
+    "rows": [
+      [
+        "F",
+        "B",
+        "多选已发布 Job，提交日期、版本、环境和模板"
+      ],
+      [
+        "B",
+        "M",
+        "读取每个 Job 的已发布版本"
+      ],
+      [
+        "B",
+        "B",
+        "检查数量、总日期量和正式环境版本限制"
+      ],
+      [
+        "B",
+        "D",
+        "逐日检查计算计划和分区结构"
+      ],
+      [
+        "N",
+        "N",
+        "测试表缺失：按正式表验证，生成待确认建库建表计划，不执行 DDL"
+      ],
+      [
+        "B",
+        "F",
+        "返回各 Job 的覆盖 SQL、结构准备计划及问题"
+      ],
+      [
+        "N",
+        "N",
+        "有任一问题不能提交；无问题预览绑定操作者且限时有效"
+      ],
+      [
+        "F",
+        "B",
+        "勾选确认后提交批次 token 与请求键"
+      ],
+      [
+        "B",
+        "M",
+        "事务创建 BACKFILL_BATCH、子请求及日期尝试"
+      ],
+      [
+        "B",
+        "F",
+        "返回各 Job 的独立请求 ID"
+      ],
+      [
+        "B",
+        "B",
+        "事务完成后将子请求加入执行队列"
+      ]
+    ],
+    "rules": "单 Job 旧接口 /backfills/preview、/backfills 复用相同业务逻辑；现有多选页面走批量接口。父请求成功仅表示子请求登记完成，不代表所有日期已写入成功；跨 Job 不具有 Doris 原子提交语义。",
+    "code": "BatchBackfillService.preview/submit；PlatformService.preview/submitBackfills"
+  },
+  {
+    "key": "13-backfill-execute",
+    "title": "回填执行与测试表分区准备",
+    "api": "后台 PlatformService.runBackfill；GET /api/operations/{id}?reload=true",
+    "rows": [
+      [
+        "B",
+        "M",
+        "读取已确认回填、版本、日期 SQL 与 Label"
+      ],
+      [
+        "N",
+        "N",
+        "测试环境缺表：只在确认提交后执行以下准备"
+      ],
+      [
+        "B",
+        "D",
+        "CREATE DATABASE／CREATE TABLE LIKE，已有表复用"
+      ],
+      [
+        "B",
+        "D",
+        "重新验证测试目标字段与计算计划"
+      ],
+      [
+        "B",
+        "D",
+        "按需暂停同目标调度，确认没有活动 Task"
+      ],
+      [
+        "B",
+        "M",
+        "保存本次暂停的 Job 与准备步骤"
+      ],
+      [
+        "B",
+        "D",
+        "检查日分区；缺失则 ALTER ADD 后核对边界"
+      ],
+      [
+        "B",
+        "M",
+        "把本批日期标为 RUNNING，持久化后再下发"
+      ],
+      [
+        "B",
+        "D",
+        "JDBC executeBatch：独立 INSERT OVERWRITE"
+      ],
+      [
+        "N",
+        "N",
+        "逐日固定一条；批次按 batchSize 下发，不使用 UNION ALL 合并"
+      ],
+      [
+        "B",
+        "M",
+        "逐日保存成功、失败或未知结果"
+      ],
+      [
+        "B",
+        "D",
+        "未知结果查 SHOW LOAD；确认终态后恢复原调度"
+      ]
+    ],
+    "rules": "每个业务日使用独立 Label。没有驱动结果的日期保留 RUNNING，不能当作成功或直接重试。日分区规划核对真实边界，不支持自动拆分月、小时或复合分区；建表或建分区失败时保留原始错误供明细展示。",
+    "code": "PlatformService.runBackfill/refreshBackfill；JdbcDorisGateway.ensurePartition/writeBatch"
+  },
+  {
+    "key": "14-backfill-retry",
+    "title": "回填停止与失败日期重试",
+    "api": "POST /api/operations/{id}/stop；POST /api/operations/{id}/retry",
+    "rows": [
+      [
+        "F",
+        "B",
+        "请求停止后续下发"
+      ],
+      [
+        "B",
+        "M",
+        "保存 stopRequested，QUEUED 日期改 STOPPED"
+      ],
+      [
+        "B",
+        "D",
+        "已提交日期继续按 Label 核对结果"
+      ],
+      [
+        "B",
+        "F",
+        "返回逐日真实状态，不宣称撤销已执行 SQL"
+      ],
+      [
+        "N",
+        "N",
+        "失败重试分支：选择一个、多个或全部已确认失败日期"
+      ],
+      [
+        "F",
+        "B",
+        "提交待重试业务日期"
+      ],
+      [
+        "B",
+        "M",
+        "校验当前状态；仅 FAILED 允许重试"
+      ],
+      [
+        "B",
+        "M",
+        "同一事务增加 attempt、新 Label 与 SQL，保留成功日期"
+      ],
+      [
+        "B",
+        "B",
+        "重新排队，并复用回填执行与状态核对流程"
+      ],
+      [
+        "B",
+        "F",
+        "返回同一请求的最新尝试及历史错误"
+      ]
+    ],
+    "rules": "仍有运行中日期或远端结果未知时不能重试。未选中的成功日期不重算；本轮未下发日期按实现保持停止。失败日期的错误、SQLState、SQL、Label 和尝试次数均保留。",
+    "code": "PlatformService.stopBackfill/retry/refreshBackfill"
+  },
+  {
+    "key": "15-auto-retry",
+    "title": "定时 Job 失败自动重跑",
+    "api": "后台 JobRetryService 定时扫描与进度核对",
+    "rows": [
+      [
+        "B",
+        "M",
+        "读取当前任务与已有 TASK_RETRY 请求"
+      ],
+      [
+        "B",
+        "D",
+        "查询当日 Task，识别最新 FAILED"
+      ],
+      [
+        "B",
+        "M",
+        "按原生 Job ID 和 Task ID 去重登记重跑"
+      ],
+      [
+        "B",
+        "D",
+        "核对原 Job、版本、活动 Task；按需暂停原调度"
+      ],
+      [
+        "B",
+        "B",
+        "检查跨日风险并等待配置的重跑间隔"
+      ],
+      [
+        "B",
+        "M",
+        "先保存尝试号、预留名称和 CREATE SQL"
+      ],
+      [
+        "B",
+        "D",
+        "CREATE 一次性 AT CURRENT_TIMESTAMP 重跑 Job"
+      ],
+      [
+        "B",
+        "D",
+        "按预留名称查 Job 与 Task 结果"
+      ],
+      [
+        "B",
+        "M",
+        "保存尝试结果；失败时在次数上限内安排后续尝试"
+      ],
+      [
+        "B",
+        "D",
+        "完成或停止后恢复本次暂停的原调度"
+      ],
+      [
+        "N",
+        "N",
+        "版本变更、已有更新 Task 或相对日期跨日时停止旧 Task 补跑"
+      ]
+    ],
+    "rules": "当前配置默认最多 3 次、间隔至少 60 秒；新失败发现默认每 30 分钟扫描，已登记请求另有短周期进度检查。自动重跑不处理回填，也不增加发布版本；创建结果未知时按预留名称查询，不直接再 CREATE。",
+    "code": "JobRetryService.scan/process/pollAttempt/restoreSchedule"
+  },
+  {
+    "key": "16-records",
+    "title": "发布运行回填与操作记录查询",
+    "api": "GET /api/runs?reload=true；GET /api/operations/{id}?reload=true",
+    "rows": [
+      [
+        "F",
+        "B",
+        "请求记录加载或单条明细重载"
+      ],
+      [
+        "B",
+        "M",
+        "读取操作、逐日尝试及已有 Task 快照"
+      ],
+      [
+        "B",
+        "D",
+        "核对未完成手动执行或回填写入的 Label"
+      ],
+      [
+        "N",
+        "N",
+        "重载或已有活动快照时：按历代绑定查询原生 Task"
+      ],
+      [
+        "B",
+        "D",
+        "查询 TASKS 并统一时间偏移"
+      ],
+      [
+        "B",
+        "M",
+        "保存 Task 快照，保留旧绑定历史"
+      ],
+      [
+        "B",
+        "F",
+        "返回操作、Task、错误和加载告警"
+      ],
+      [
+        "F",
+        "F",
+        "按记录页类型、Job、标签及分钟范围筛选倒序显示"
+      ],
+      [
+        "N",
+        "N",
+        "远端失败返回平台历史与 warning；不清空已保存记录"
+      ]
+    ],
+    "rules": "发布记录只关心 PUBLISH／ROLLBACK；运行记录只关心 Task、MANUAL_RUN 和 TASK_RETRY；回填记录展示 BACKFILL；操作记录展示暂停、恢复、删除和任务标签更新。当前主要筛选在前端完成，不能将设计中的服务端游标分页当作已实现能力。",
+    "code": "PlatformController.runs/operation；PlatformService.runs；App.vue.runRows/releases"
+  },
+  {
+    "key": "17-overview",
+    "title": "本日概览与历史快照",
+    "api": "GET /api/overview?date=业务日；POST /api/overview/refresh",
+    "rows": [
+      [
+        "N",
+        "N",
+        "采集由页面触发或后台每 5 分钟触发，业务日取上海时区"
+      ],
+      [
+        "B",
+        "M",
+        "读取未删除 Job、版本、操作和 Task 快照"
+      ],
+      [
+        "B",
+        "D",
+        "同步当前 Job 的 Task"
+      ],
+      [
+        "B",
+        "M",
+        "保存 Task 快照"
+      ],
+      [
+        "B",
+        "D",
+        "按去重目标表查分区元数据与今日分区 SELECT 1"
+      ],
+      [
+        "B",
+        "B",
+        "按 Job 去重本日成功；按表去重今日有数"
+      ],
+      [
+        "B",
+        "M",
+        "保存 daily_overview_snapshot JSON"
+      ],
+      [
+        "B",
+        "F",
+        "返回本次快照 ID 与时间"
+      ],
+      [
+        "N",
+        "N",
+        "历史查看分支：只从 MySQL 读取指定日期快照，不重新计算历史"
+      ],
+      [
+        "F",
+        "B",
+        "选择业务日与已保存快照"
+      ],
+      [
+        "B",
+        "M",
+        "按日期读取快照"
+      ],
+      [
+        "B",
+        "F",
+        "返回统计、最新运行状态及查询告警"
+      ]
+    ],
+    "rules": "成功包含原生定时、立即执行和 Job 重跑，排除回填。今日有数使用真实分区查询，不依赖估算 RowCount；无法查询单列 unknown，不计作无数据。已移除成功且今日分区有数 Job 的组合统计。",
+    "code": "DailyOverviewService.capture/history；DorisGateway.tableOutput"
+  },
+  {
+    "key": "18-recovery",
+    "title": "服务重启与待确认恢复",
+    "api": "服务启动；记录加载；POST /api/operations/{id}/reconcile",
+    "rows": [
+      [
+        "B",
+        "M",
+        "读取中断操作与持久化执行意图"
+      ],
+      [
+        "B",
+        "M",
+        "管理请求改待确认；未下发回填日期改 STOPPED"
+      ],
+      [
+        "N",
+        "N",
+        "立即执行分支：已标记 submitted 才按 Label 核对，否则失败且不重发"
+      ],
+      [
+        "B",
+        "D",
+        "查询已提交 Label 的最终状态"
+      ],
+      [
+        "N",
+        "N",
+        "发布分支：用户确认远端结果，按预留名称查回新 Job"
+      ],
+      [
+        "F",
+        "B",
+        "请求 reconcile 原 requestId"
+      ],
+      [
+        "B",
+        "D",
+        "核对新 Job SQL；或核对原管理对象的目标状态"
+      ],
+      [
+        "B",
+        "M",
+        "证据匹配才激活版本或完成操作"
+      ],
+      [
+        "N",
+        "N",
+        "回填与重跑：继续核对已下发尝试，不无条件重放写入"
+      ],
+      [
+        "B",
+        "D",
+        "按 Label 或预留 Job 名称查询"
+      ],
+      [
+        "B",
+        "M",
+        "保存终态和恢复错误；无法确认则继续保留原请求"
+      ]
+    ],
+    "rules": "当前是单服务执行队列和进程内锁，数据库操作记录用于冲突检查及恢复依据；没有已投入使用的多工作者租约接管。重启不会自动继续未下发回填日期，也不会自动重建已经删除的旧调度。",
+    "code": "PlatformService.ready/recoverBackfills/reconcile；ManualRunService.refresh；JobRetryService.ready"
+  }
+]

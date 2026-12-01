@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 提交 SELECT 或 versionId 与 token
+    Note over F,D: 试跑分支：从 MySQL 读取已验证版本，使用保存的计算 SQL
+    B->>M: 核对试跑凭证与版本配置
+    B->>B: 检查只读语法；登记内存查询并排队
+    B-->>F: 返回 queryId 与 RUNNING
+    B->>D: 只读连接执行 SELECT
+    D-->>B: 结果行、字段或错误
+    B->>B: 更新内存结果与终态
+    F->>B: 轮询查询状态与结果
+    B-->>F: 返回结果、截断信息及执行错误
+    Note over F,D: 取消分支：标记 CANCELLED，再取消 Statement 与 Future

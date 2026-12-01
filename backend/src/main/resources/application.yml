@@ -1,0 +1,36 @@
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+spring:
+  profiles:
+    default: demo
+  jackson:
+    time-zone: Asia/Shanghai
+    deserialization:
+      accept-float-as-int: false
+  servlet:
+    multipart:
+      enabled: false
+platform:
+  mode: demo
+  query-timeout-seconds: ${QUERY_TIMEOUT_SECONDS:30}
+  query-max-rows: ${QUERY_MAX_ROWS:1000}
+  max-backfill-days: ${MAX_BACKFILL_DAYS:366}
+  job-retry:
+    enabled: ${JOB_RETRY_ENABLED:true}
+    max-attempts: ${JOB_RETRY_MAX_ATTEMPTS:3}
+    delay-seconds: ${JOB_RETRY_DELAY_SECONDS:60}
+    poll-interval-seconds: ${JOB_RETRY_POLL_INTERVAL_SECONDS:1800}
+  doris:
+    url: ${DORIS_JDBC_URL:jdbc:mysql://localhost:9030/dws?useSSL=false&allowMultiQueries=false&connectTimeout=5000&socketTimeout=40000&serverTimezone=Asia/Shanghai}ska
+    database: ${DORIS_DATABASE:dws}
+    username: ${DORIS_USERNAME:}
+    password: ${DORIS_PASSWORD:}
+    read-username: ${DORIS_READ_USERNAME:}
+    read-password: ${DORIS_READ_PASSWORD:}
+    test-database-suffix: ${DORIS_TEST_DATABASE_SUFFIX:_test}
+  auth:
+    username: ${PLATFORM_USERNAME:developer}
+    password: ${PLATFORM_PASSWORD:}

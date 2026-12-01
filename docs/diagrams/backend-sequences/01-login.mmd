@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 获取登录 CSRF 凭证
+    B-->>F: 返回参数名与令牌
+    F->>B: 提交账号、密码与 CSRF
+    B->>B: Spring Security 校验配置账号
+    Note over F,D: 分支：失败跳回登录页；成功建立会话
+    B-->>F: 重定向到平台首页
+    F->>B: 读取当前会话
+    B-->>F: 模式、用户、UTC+8、CSRF 信息

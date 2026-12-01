@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    Note over F,D: 采集由页面触发或后台每 5 分钟触发，业务日取上海时区
+    B->>M: 读取未删除 Job、版本、操作和 Task 快照
+    B->>D: 同步当前 Job 的 Task
+    B->>M: 保存 Task 快照
+    B->>D: 按去重目标表查分区元数据与今日分区 SELECT 1
+    B->>B: 按 Job 去重本日成功；按表去重今日有数
+    B->>M: 保存 daily_overview_snapshot JSON
+    B-->>F: 返回本次快照 ID 与时间
+    Note over F,D: 历史查看分支：只从 MySQL 读取指定日期快照，不重新计算历史
+    F->>B: 选择业务日与已保存快照
+    B->>M: 按日期读取快照
+    B-->>F: 返回统计、最新运行状态及查询告警

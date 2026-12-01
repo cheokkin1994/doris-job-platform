@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 提交版本、token、queryId、确认、备注与请求键
+    B->>M: 按操作者和请求键查重；检查版本基线
+    B->>B: 检查试跑有效性、调度、标签与确认
+    B->>M: 登记 PUBLISH 请求 QUEUED
+    B-->>F: 返回 requestId，页面跟踪结果
+    Note over F,D: 后台分支：已有旧调度才执行暂停与删除
+    B->>D: 读取旧 Job 与 Task，必要时 PAUSE
+    B->>M: 保存 Task 快照与操作步骤
+    B->>D: 确认无活动 Task 后 DROP 旧 Job
+    B->>D: CREATE 新 Job，再按预留名称查回
+    B->>M: 事务激活版本、绑定与标签；分配正式版本号
+    B->>M: 更新请求为 SUCCEEDED
+    Note over F,D: 失败或效果未知：保存 FAILED／PENDING_CONFIRMATION，不虚报成功

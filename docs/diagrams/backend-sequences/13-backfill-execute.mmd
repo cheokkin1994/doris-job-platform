@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    B->>M: 读取已确认回填、版本、日期 SQL 与 Label
+    Note over F,D: 测试环境缺表：只在确认提交后执行以下准备
+    B->>D: CREATE DATABASE／CREATE TABLE LIKE，已有表复用
+    B->>D: 重新验证测试目标字段与计算计划
+    B->>D: 按需暂停同目标调度，确认没有活动 Task
+    B->>M: 保存本次暂停的 Job 与准备步骤
+    B->>D: 检查日分区；缺失则 ALTER ADD 后核对边界
+    B->>M: 把本批日期标为 RUNNING，持久化后再下发
+    B->>D: JDBC executeBatch：独立 INSERT OVERWRITE
+    Note over F,D: 逐日固定一条；批次按 batchSize 下发，不使用 UNION ALL 合并
+    B->>M: 逐日保存成功、失败或未知结果
+    B->>D: 未知结果查 SHOW LOAD；确认终态后恢复原调度

@@ -1,0 +1,32 @@
+# 复制为 config/application.yml。真实配置已在 .gitignore 中忽略。
+# 此配置块只在 prod 下启用；demo 使用本地 H2。
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: ${MYSQL_JDBC_URL:jdbc:mysql://host.docker.internal:3306/doris_job_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${MYSQL_USERNAME:doris_platform}
+    password: ${MYSQL_PASSWORD:}
+    hikari:
+      maximum-pool-size: 5
+platform:
+  job-retry:
+    enabled: ${JOB_RETRY_ENABLED:true}
+    max-attempts: ${JOB_RETRY_MAX_ATTEMPTS:3}
+    delay-seconds: ${JOB_RETRY_DELAY_SECONDS:60}
+    poll-interval-seconds: ${JOB_RETRY_POLL_INTERVAL_SECONDS:1800}
+  doris:
+    url: ${DORIS_JDBC_URL:jdbc:mysql://host.docker.internal:9030/dws?useSSL=false&allowMultiQueries=false&connectTimeout=5000&socketTimeout=40000&serverTimezone=Asia/Shanghai}
+    database: ${DORIS_DATABASE:dws}
+    username: ${DORIS_USERNAME:}
+    password: ${DORIS_PASSWORD:}
+    read-username: ${DORIS_READ_USERNAME:}
+    read-password: ${DORIS_READ_PASSWORD:}
+    test-database-suffix: _test
+  query-timeout-seconds: 30
+  query-max-rows: 1000
+  max-backfill-days: 366
+  auth:
+    username: ${PLATFORM_USERNAME:developer}
+    password: ${PLATFORM_PASSWORD:}

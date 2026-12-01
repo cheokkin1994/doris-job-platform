@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 多选已发布 Job，提交日期、版本、环境和模板
+    B->>M: 读取每个 Job 的已发布版本
+    B->>B: 检查数量、总日期量和正式环境版本限制
+    B->>D: 逐日检查计算计划和分区结构
+    Note over F,D: 测试表缺失：按正式表验证，生成待确认建库建表计划，不执行 DDL
+    B-->>F: 返回各 Job 的覆盖 SQL、结构准备计划及问题
+    Note over F,D: 有任一问题不能提交；无问题预览绑定操作者且限时有效
+    F->>B: 勾选确认后提交批次 token 与请求键
+    B->>M: 事务创建 BACKFILL_BATCH、子请求及日期尝试
+    B-->>F: 返回各 Job 的独立请求 ID
+    B->>B: 事务完成后将子请求加入执行队列

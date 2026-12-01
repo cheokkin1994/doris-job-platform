@@ -1,0 +1,14 @@
+sequenceDiagram
+    participant F as 前端页面
+    participant B as 后端及工作线程
+    participant M as MySQL 平台库
+    participant D as Doris
+    F->>B: 提交名称、目标、SQL、调度及基线版本
+    B->>B: SqlPolicy 规范化与语法检查
+    B->>D: 读取目标字段并 EXPLAIN SELECT
+    B->>D: 管理连接 EXPLAIN INSERT
+    Note over F,D: 分支：任一校验失败立即返回，不保存本次新草稿
+    B->>M: 校验目标表归属；锁定已有 Job
+    B->>M: 新增 Job 或保存 job_version 草稿
+    M-->>B: 返回 version_id；version_no=NULL
+    B-->>F: 返回验证 token、规范化配置和 DDL
