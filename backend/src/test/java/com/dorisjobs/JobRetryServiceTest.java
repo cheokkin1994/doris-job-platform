@@ -199,4 +199,25 @@ class JobRetryServiceTest {
         assertThat(operation().status()).isEqualTo("SUCCEEDED");
         clearInvocations(doris);retries.progressRetries();verifyNoInteractions(doris);
     }
+
+    @Test void definiteCreateFailureRetriesWithDelayThenRestoresSchedule() {
+        discover();
+        doThrow(new JdbcDorisGateway.RemoteError(new java.sql.SQLException("CREATE denied", "42000",1142))).when(doris).create(anyString(),anyString());
+        for(int i=1;i<=3;i++){
+            clock.advance(59);retries.refresh(operation().id());verify(doris,times(i-1)).create(anyString(),anyString());
+            clock.advance(1);retries.refresh(operation().id());
+            assertThat(attempts()).hasSize(i);assertThat(attempts().getLast().status()).isEqualTo("FAILED");
+            assertThat(operation().status()).isEqualTo(i<3?"QUEUED":"FAILED");
+        }
+        assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("RUNNING");
+        clock.advance(600);retries.refresh(operation().id());verify(doris,times(3)).create(anyString(),anyString());
+    }
+    @Test void uncertainCreateFailureIsOnlyLookedUpAndNeverResubmitted() {
+        discover();
+        doThrow(new JdbcDorisGateway.RemoteError(new java.sql.SQLTimeoutException("Timed out", "HYT00"))).when(doris).create(anyString(),anyString());
+        clock.advance(60);retries.refresh(operation().id());
+        for(int i=0;i<3;i++){clock.advance(300);retries.refresh(operation().id());}
+        assertThat(operation().status()).isEqualTo("RUNNING");assertThat(attempts()).hasSize(1);
+        verify(doris,times(1)).create(anyString(),anyString());
+    }
 }

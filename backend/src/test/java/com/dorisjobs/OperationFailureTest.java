@@ -321,4 +321,42 @@ class OperationFailureTest {
         assertThat(service.submitBackfill(request, ACTOR).id()).isEqualTo(op.id());
         verify(doris, times(1)).writeBatch(anyList());
     }
+
+    @Test void publishIdleFailureRestoresOldSchedule() {
+        Candidate candidate=candidate();
+        doReturn(List.of(Map.of("Status","RUNNING"))).when(doris).tasks(source.id());
+        Operation op=service.publish(candidate.request(),ACTOR);finished(op.id(),"FAILED");
+        assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("RUNNING");
+        verify(doris).action(any(),eq("RESUME"));verify(doris,never()).action(any(),eq("DROP"));
+        assertThat(store.job(job.id()).version()).isEqualTo(job.version());
+    }
+    @Test void failedPublishResumeIsPersistedAndRetriedInBackground() {
+        Candidate candidate=candidate();
+        doReturn(List.of(Map.of("Status","RUNNING"))).when(doris).tasks(source.id());
+        doThrow(disconnected()).when(doris).action(any(),eq("RESUME"));
+        Operation op=service.publish(candidate.request(),ACTOR);finished(op.id(),"PENDING_CONFIRMATION");
+        assertThat(store.operation(op.id()).payload()).containsKeys("publishPausedJob","resumeError");
+        doCallRealMethod().when(doris).action(any(),eq("RESUME"));
+        await().atMost(WAIT).untilAsserted(()->{service.refreshBackgroundOperations();assertThat(store.operation(op.id()).status()).isEqualTo("FAILED");});
+        assertThat(store.operation(op.id()).payload()).doesNotContainKeys("publishPausedJob","resumeError");
+        assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("RUNNING");
+    }
+    @Test void originallyPausedScheduleIsNotResumedAfterPublishFailure() {
+        Candidate candidate=candidate();doris.action(source,"PAUSE");clearInvocations(doris);
+        doReturn(List.of(Map.of("Status","RUNNING"))).when(doris).tasks(source.id());
+        Operation op=service.publish(candidate.request(),ACTOR);finished(op.id(),"FAILED");
+        verify(doris,never()).action(any(),eq("RESUME"));
+    }
+    @Test void backgroundCompletesUnknownBackfillWithoutPageRequests() {
+        var preview=backfill("PROD",2,1);
+        doReturn(List.of(new DorisGateway.WriteResult("RUNNING",null,null,null))).when(doris).writeBatch(anyList());
+        Operation op=service.submitBackfill(new BackfillSubmit(preview.token(),true,UUID.randomUUID().toString()),ACTOR);
+        await().atMost(WAIT).untilAsserted(()->verify(doris).writeBatch(anyList()));
+        doReturn(new DorisGateway.WriteResult("SUCCEEDED",null,null,null)).when(doris).writeStatus(anyString(),anyString());
+        doReturn(List.of(new DorisGateway.WriteResult("SUCCEEDED",null,null,null))).when(doris).writeBatch(anyList());
+        await().atMost(WAIT).untilAsserted(()->{service.refreshBackgroundOperations();assertThat(store.operation(op.id()).status()).isEqualTo("SUCCEEDED");});
+        assertThat(steps(op.id())).allMatch(x->x.status().equals("SUCCEEDED"));
+        verify(doris,times(2)).writeBatch(anyList());
+        assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("RUNNING");
+    }
 }

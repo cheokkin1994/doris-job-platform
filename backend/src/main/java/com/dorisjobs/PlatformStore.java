@@ -188,6 +188,8 @@ public class PlatformStore {
     }
     /** 仅查询进行中的请求，用于冲突检查。 */
     public List<Operation> activeOperations(){return db.query("SELECT * FROM operation_request WHERE status IN ('RUNNING','QUEUED','PENDING_CONFIRMATION') ORDER BY request_id DESC",this::operationRow);}
+    public List<Operation> trackedBackfills(){return db.query("SELECT * FROM operation_request WHERE operation_type='BACKFILL' AND (status IN ('RUNNING','QUEUED') OR JSON_EXTRACT(request_payload,'$.pausedJobs') IS NOT NULL)",this::operationRow);}
+    public List<Operation> pendingPublishRestores(){return db.query("SELECT * FROM operation_request WHERE operation_type IN ('PUBLISH','ROLLBACK') AND JSON_EXTRACT(request_payload,'$.publishPausedJob') IS NOT NULL",this::operationRow);}
     /** 只读取本日可能影响成功统计的操作，避免把发布和回填载荷读入内存。 */
     public List<Operation> overviewOperations(java.time.LocalDate day){
         var start=day.atStartOfDay().minusHours(8);var end=start.plusDays(1);

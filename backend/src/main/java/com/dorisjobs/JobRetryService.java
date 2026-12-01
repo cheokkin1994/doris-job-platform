@@ -174,7 +174,19 @@ public class JobRetryService {
             synchronized(stateLock){Operation current=store.operation(id);List<JobRetryAttempt> all=attempts(current);JobRetryAttempt a=all.getLast();
                 all.set(all.size()-1,new JobRetryAttempt(a.number(),a.name(),created.id(),a.ddl(),a.status(),a.error(),a.createdAt(),a.finishedAt(),a.nativeFields()));
                 current.payload().put("attempts",all);store.updateOperation(id,"RUNNING",null,current.payload());}
-        }catch(Exception e){warning(id,e);}
+        }catch(Exception e){
+            if(e instanceof JdbcDorisGateway.RemoteError remote&&!remote.uncertain()){
+                synchronized(stateLock){Operation current=store.operation(id);List<JobRetryAttempt> all=attempts(current);var a=all.getLast();
+                    String error=JdbcDorisGateway.redact(e.getMessage());
+                    all.set(all.size()-1,new JobRetryAttempt(a.number(),a.name(),null,a.ddl(),"FAILED",error,a.createdAt(),clock.instant().toString(),Map.of("errorCode",remote.code,"sqlState",Objects.toString(remote.sqlState,""))));
+                    current.payload().put("attempts",all);current.payload().remove("nextStatusCheckAt");current.payload().remove("refreshError");
+                    if(stopped(current))store.updateOperation(id,"STOPPED",error,current.payload());
+                    else if(all.size()>=limit(current))store.updateOperation(id,"FAILED",error,current.payload());
+                    else{current.payload().put("nextRetryAt",clock.instant().plusSeconds(delay(current)).toString());store.updateOperation(id,"QUEUED",error,current.payload());}
+                }
+                restoreSchedule(id);
+            }else warning(id,e);
+        }
     }
     /** 读取当前重跑尝试的远端状态，保留结果不明确时的跟踪。 */
     private void pollAttempt(String id){

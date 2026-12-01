@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 import jakarta.annotation.PreDestroy;
 
 @Service
@@ -111,14 +112,48 @@ public class PlatformService {
                 store.checkedTags(job.id(),tags.stream().map(Tag::id).toList());
                 if(before.nativeId()!=null){
                     var old=nativeJob(before);store.saveTasks(before,doris.tasks(old.id()));
-                    if("RUNNING".equals(old.status())){store.step(record.id(),"PAUSE_OLD",null,"RUNNING",null);doris.action(old,"PAUSE");}
+                    if("RUNNING".equals(old.status())){
+                        record.payload().put("publishPausedJob",old);store.updateOperation(record.id(),"RUNNING",null,record.payload());
+                        store.step(record.id(),"PAUSE_OLD",null,"RUNNING",null);doris.action(old,"PAUSE");
+                    }
                     ensureIdle(old.id());store.step(record.id(),"DROP_OLD",null,"RUNNING",null);doris.action(old,"DROP");dropped=true;
+                    record.payload().remove("publishPausedJob");store.updateOperation(record.id(),"RUNNING",null,record.payload());
                 }
                 store.step(record.id(),"CREATE_NEW",version.ddl(),"RUNNING",null);
                 var created=doris.create(version.nativeName(),version.ddl());record.payload().put("nativeId",created.id());
                 Version published=store.activate(version,created,tags,request.publishNote());record.payload().put("version",published.number());store.updateOperation(record.id(),"SUCCEEDED",null,record.payload());store.step(record.id(),"ACTIVATED",null,"SUCCEEDED",null);
-            }catch(Exception e){if(dropped)throw new IllegalStateException("旧调度已删除，新版本未能确认生效。请核对 Doris 后使用‘确认远端结果’，不要重复发布。原因："+e.getMessage(),e);throw e;}
+            }catch(Exception e){
+                if(!dropped&&record.payload().containsKey("publishPausedJob")){
+                    record.payload().put("publishAborted",true);
+                    if(!restorePublishSchedule(record))throw new IllegalStateException("发布中断，原调度恢复尚未确认，请等待后台核对。原因："+e.getMessage(),e);
+                }
+                if(dropped)throw new IllegalStateException("旧调度已删除，新版本未能确认生效。请核对 Doris 后使用‘确认远端结果’，不要重复发布。原因："+e.getMessage(),e);throw e;
+            }
         });return store.operation(op.id());
+    }
+    /** Only resume the exact old schedule when the replacement has not been created. */
+    private boolean restorePublishSchedule(Operation op){
+        if(!op.payload().containsKey("publishPausedJob"))return true;
+        try{
+            var old=store.convert(op.payload().get("publishPausedJob"),DorisGateway.NativeJob.class);
+            var remote=doris.jobs();
+            require(remote.stream().noneMatch(j->j.name().equals(op.payload().get("nativeName"))),"新调度已存在，需核对发布结果");
+            var found=remote.stream().filter(j->j.id().equals(old.id())&&j.name().equals(old.name())).findFirst().orElseThrow(()->new IllegalStateException("原调度不存在，不能自动恢复"));
+            if("PAUSED".equals(found.status()))doris.action(found,"RESUME");
+            else require(Set.of("RUNNING","FINISHED").contains(found.status()),"原调度状态异常");
+            op.payload().remove("publishPausedJob");op.payload().remove("resumeError");
+            store.updateOperation(op.id(),op.status(),op.error(),op.payload());return true;
+        }catch(Exception e){op.payload().put("resumeError",JdbcDorisGateway.redact(e.getMessage()));store.updateOperation(op.id(),op.status(),op.error(),op.payload());return false;}
+    }
+    /** Progress does not depend on an open browser; in-flight workers retain ownership. */
+    @Scheduled(fixedDelay=30,initialDelay=5,timeUnit=TimeUnit.SECONDS)
+    public void refreshBackgroundOperations(){
+        for(Operation op:store.trackedBackfills())if(!scheduled.contains(op.id())&&!activeBackfills.contains(op.id())){
+            try{refreshBackfill(op.id());}catch(Exception e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("回填状态核对失败 {}",op.id(),e);}
+        }
+        for(Operation op:store.pendingPublishRestores())if(!scheduled.contains(op.id())){
+            if(restorePublishSchedule(op))store.updateOperation(op.id(),"FAILED",op.error()==null?"发布中断，原调度已恢复，请重新验证发布":op.error(),op.payload());
+        }
     }
     /** 只保存当前任务标签并记录操作，不修改 Doris 调度或正式版本号。 */
     public synchronized Operation saveTags(String id,JobTags request,String actor){
