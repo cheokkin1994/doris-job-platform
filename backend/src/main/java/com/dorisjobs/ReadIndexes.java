@@ -18,7 +18,10 @@ public class ReadIndexes {
    "ix_operation_type_time",new String[]{"operation_request","operation_type,created_at,request_id"},
    "ix_operation_status_type",new String[]{"operation_request","status,operation_type,created_at,request_id"},
    "ix_task_created",new String[]{"doris_task_snapshot","native_created_at,doris_job_id,doris_task_id"},
-   "ix_task_status_time",new String[]{"doris_task_snapshot","native_status,native_created_at,doris_job_id"});
+   "ix_task_status_time",new String[]{"doris_task_snapshot","native_status,native_created_at,doris_job_id"},
+   "ix_binding_version",new String[]{"doris_job_binding","version_id"},
+   "ix_operation_finished",new String[]{"operation_request","operation_type,finished_at,created_at,request_id"},
+   "ix_task_finished",new String[]{"doris_task_snapshot","native_finished_at,native_created_at,doris_job_id,doris_task_id"});
   for(var entry:indexes.entrySet()){
    boolean exists=Boolean.TRUE.equals(db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)c->{try(ResultSet rs=c.getMetaData().getIndexInfo(c.getCatalog(),null,entry.getValue()[0],false,false)){while(rs.next())if(entry.getKey().equalsIgnoreCase(rs.getString("INDEX_NAME")))return true;return false;}}));
    if(!exists)db.execute("CREATE INDEX "+entry.getKey()+" ON "+entry.getValue()[0]+" ("+entry.getValue()[1]+")");
