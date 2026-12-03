@@ -15,6 +15,22 @@ public interface DorisGateway {
     }
     /** 只执行执行计划检查，校验日期字段和计算 SQL 与目标结构的兼容性。 */
     void validate(Draft definition);
+    /** 一次预览独享元数据快照和连接；不能用于实际写入前的分区复核。 */
+    interface BackfillValidation extends AutoCloseable {
+        boolean tableExists(String target);
+        void validate(Draft definition);
+        PartitionPlan planPartition(String target,String dateColumn,LocalDate day);
+        @Override void close();
+    }
+    default BackfillValidation openBackfillValidation(){
+        DorisGateway gateway=this;
+        return new BackfillValidation(){
+            public boolean tableExists(String target){return gateway.tables().stream().anyMatch(t->t.name().equals(target));}
+            public void validate(Draft definition){gateway.validate(definition);}
+            public PartitionPlan planPartition(String target,String column,LocalDate day){return gateway.planPartition(target,column,day);}
+            public void close(){}
+        };
+    }
     /** 使用只读连接执行查询并限制返回行数，保存 Statement 以支持取消。 */
     QueryResult query(String queryId, String sql);
     /** 尝试取消正在执行的只读查询，不提交新的业务写入。 */

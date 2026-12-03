@@ -56,8 +56,9 @@ public class SqlPolicy {
         } else compute = select(d.computeSql());
         schedule = validateSchedule(schedule);
         require(d.publishNote() == null || d.publishNote().length() <= 2000, "发布备注最多 2000 字");
+        require(d.description() == null || d.description().length() <= 2000, "任务备注最多 2000 字");
         return new Draft(d.jobId(), d.baseVersion(), d.name().trim(), d.target(), d.dateColumn(), d.mode(), compute,
-            raw, schedule, d.tagIds() == null ? List.of() : d.tagIds().stream().distinct().toList(), d.publishNote(), d.rollbackFrom());
+            raw, schedule, d.tagIds() == null ? List.of() : d.tagIds().stream().distinct().toList(), d.publishNote(), d.rollbackFrom(), d.description());
     }
     /** 从原生调度文本解析 AT 或 EVERY 配置，不执行 SQL。 */
     private Schedule parseSchedule(String s) {

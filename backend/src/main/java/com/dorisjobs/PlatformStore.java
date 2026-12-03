@@ -106,6 +106,13 @@ public class PlatformStore {
         db.update("DELETE FROM job_tag WHERE job_id=?",id);
         for(Tag tag:tags)db.update("INSERT INTO job_tag(job_id,tag_id) VALUES(?,?)",id,tag.id());return null;
     });}
+    /** 任务备注是平台属性，独立保存，不修改版本或 Doris 调度。 */
+    public synchronized void saveJobDescription(String id,int baseVersion,String description){tx(()->{
+        require(!db.queryForList("SELECT job_id FROM job_definition WHERE job_id=? FOR UPDATE",id).isEmpty(),"Job 不存在");
+        Job job=jobSummary(id);require(job.version()==baseVersion,"生效版本已变化，请重新打开任务");
+        require(!"DELETED".equals(job.status()),"已删除任务不能修改备注");
+        db.update("UPDATE job_definition SET description=? WHERE job_id=?",description,id);return null;
+    });}
     // Platform DATETIME fields are stored in UTC; expose an explicit offset to clients.
     /** 把平台库的 UTC DATETIME 转为带 Z 的时间字符串，避免客户端重复猜测时区。 */
     private String timestamp(ResultSet r,String column)throws SQLException {
@@ -119,7 +126,8 @@ public class PlatformStore {
         else require(!db.queryForList("SELECT job_id FROM job_definition WHERE job_id=? FOR UPDATE",jobId).isEmpty(),"Job 不存在");
         final String stableId=jobId;
         Job old=jobSummary(jobId);require(old.version()==source.baseVersion(),"生效版本已变化，请重新打开任务");require(!"DELETED".equals(old.status()),"已删除任务不能编辑");
-        Draft d=new Draft(jobId,source.baseVersion(),source.name(),source.target(),source.dateColumn(),source.mode(),source.computeSql(),source.nativeSql(),source.schedule(),source.tagIds(),source.publishNote(),source.rollbackFrom());
+        Draft d=new Draft(jobId,source.baseVersion(),source.name(),source.target(),source.dateColumn(),source.mode(),source.computeSql(),source.nativeSql(),source.schedule(),source.tagIds(),source.publishNote(),source.rollbackFrom(),source.description());
+        if(source.description()!=null)db.update("UPDATE job_definition SET description=? WHERE job_id=?",source.description(),jobId);
         List<Tag> tags=checkedTags(jobId,d.tagIds());
         String token=UUID.randomUUID().toString();
         Map<String,Object> validation=new LinkedHashMap<>();validation.put("definition",d);validation.put("nativeName",nativeName);validation.put("ddl",ddl);validation.put("token",token);validation.put("createdAt",Instant.now().toString());
@@ -139,7 +147,7 @@ public class PlatformStore {
     private List<Version> versionsBy(String where,String value){return db.query("SELECT v.*,b.doris_job_id FROM job_version v LEFT JOIN doris_job_binding b ON b.version_id=v.version_id "+where,(r,n)->{
         Map<String,Object> data=object(r.getString("validation_result"));
         Draft draft=convert(data.get("definition"),Draft.class);
-        Draft definition=new Draft(draft.jobId(),draft.baseVersion(),draft.name(),draft.target(),draft.dateColumn(),draft.mode(),draft.computeSql(),draft.nativeSql(),draft.schedule(),draft.tagIds(),r.getString("publish_note"),draft.rollbackFrom());
+        Draft definition=new Draft(draft.jobId(),draft.baseVersion(),draft.name(),draft.target(),draft.dateColumn(),draft.mode(),draft.computeSql(),draft.nativeSql(),draft.schedule(),draft.tagIds(),r.getString("publish_note"),draft.rollbackFrom(),draft.description());
         return new Version(r.getString("version_id"),r.getInt("version_no"),definition,Objects.toString(data.get("ddl"),""),Objects.toString(data.get("nativeName"),""),r.getString("doris_job_id"),timestamp(r,"published_at"),tagSnapshot(objectOrList(r.getString("tags_snapshot"))));
     },value);}
     /** 还原 JSON 对象或列表；空值按空列表处理。 */
@@ -157,7 +165,7 @@ public class PlatformStore {
         List<Operation> recent=jobManagementOperations(id);
         if(!recent.isEmpty())status=switch(recent.getFirst().type()){case "PAUSE"->"PAUSED";case "DELETE"->"DELETED";default->current==null?"DRAFT":"RUNNING";};
         Draft latest=versions.isEmpty()?null:versions.getFirst().definition();
-        return new Job(id,r.getString("job_name"),current==null?(latest==null?"":latest.target()):current.definition().target(),status,current==null?0:current.number(),current==null?null:current.nativeName(),current==null?null:current.nativeId(),timestamp(r,"created_at"),currentTags(id),versions);
+        return new Job(id,r.getString("job_name"),current==null?(latest==null?"":latest.target()):current.definition().target(),status,current==null?0:current.number(),current==null?null:current.nativeName(),current==null?null:current.nativeId(),timestamp(r,"created_at"),currentTags(id),versions,Objects.toString(r.getString("description"),""));
     },args);}
     /** 查找指定平台 Job，不存在时报告业务错误。 */
     public Job job(String id){return jobsWhere(" WHERE job_id=?",id).stream().findFirst().orElseThrow(()->new IllegalArgumentException("Job 不存在"));}

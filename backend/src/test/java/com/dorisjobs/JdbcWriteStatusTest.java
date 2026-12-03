@@ -144,6 +144,53 @@ class JdbcWriteStatusTest {
         assertThat(gateway.ensurePartition("dws.minute_orders","dt",day)).isEqualTo("p20261101000000");
     }
 
+    @Test void multiDayPreviewReadsMetadataOnceReusesConnectionsAndStillExplainsEveryDay()throws Exception{
+        PreparedStatement columns=mock(PreparedStatement.class);
+        when(connection.prepareStatement(startsWith("SELECT COLUMN_NAME FROM information_schema.columns"))).thenReturn(columns);
+        when(columns.executeQuery()).thenAnswer(i->tableRows(new String[]{"COLUMN_NAME"},List.of(List.of("dt"))));
+        partitionMetadata(DAY_DDL,List.of());
+        when(statement.executeQuery(startsWith("EXPLAIN "))).thenAnswer(i->tableRows(new String[]{"plan"},List.of(List.of("ok"))));
+        try(var preview=gateway.openBackfillValidation()){
+            assertThat(preview.tableExists("dws.minute_orders")).isTrue();
+            for(int n=0;n<30;n++){
+                LocalDate day=LocalDate.of(2026,11,1).plusDays(n);
+                preview.validate(new Models.Draft("1",1,"demo","dws.minute_orders","dt","TEMPLATE","SELECT CAST('"+day+"' AS DATE) AS dt","",null,List.of(),"",null));
+                assertThat(preview.planPartition("dws.minute_orders","dt",day).createSql()).contains(day.toString());
+            }
+        }
+        verify(columns,times(1)).executeQuery();verify(columns).setString(1,"dws");verify(columns).setString(2,"minute_orders");
+        verify(statement,times(30)).executeQuery(startsWith("EXPLAIN SELECT"));
+        verify(statement,times(30)).executeQuery(startsWith("EXPLAIN INSERT"));
+        verify(statement,times(1)).executeQuery("SHOW PARTITIONS FROM `dws`.`minute_orders`");
+        verify(statement,times(1)).executeQuery("SHOW CREATE TABLE `dws`.`minute_orders`");
+        verify(statement,times(1)).executeQuery("DESC `dws`.`minute_orders`");
+        verify(statement,never()).executeQuery("SHOW DATABASES");verify(statement,never()).execute(startsWith("ALTER TABLE"));
+        verify(driver,times(1)).connect(eq(url),argThat(p->"reader".equals(p.getProperty("user"))));
+        verify(driver,times(1)).connect(eq(url),argThat(p->"writer".equals(p.getProperty("user"))));
+        verify(connection,times(2)).close();
+        // A later preview must reread metadata rather than retain stale process-wide state.
+        partitionMetadata(DAY_DDL,List.of(List.of("p_new","dt","[2026-11-01, 2026-11-02)")));
+        try(var preview=gateway.openBackfillValidation()){
+            assertThat(preview.planPartition("dws.minute_orders","dt",LocalDate.of(2026,11,1)).name()).isEqualTo("p_new");
+        }
+        verify(statement,times(2)).executeQuery("SHOW PARTITIONS FROM `dws`.`minute_orders`");
+    }
+
+    @Test void previewRejectsInvalidLaterDayAndClosesReadAndWriteConnections()throws Exception{
+        PreparedStatement columns=mock(PreparedStatement.class);
+        when(connection.prepareStatement(anyString())).thenReturn(columns);
+        when(columns.executeQuery()).thenAnswer(i->tableRows(new String[]{"COLUMN_NAME"},List.of(List.of("dt"))));
+        when(statement.executeQuery(startsWith("EXPLAIN "))).thenAnswer(i->tableRows(new String[]{"plan"},List.of(List.of("ok"))));
+        when(statement.executeQuery("EXPLAIN SELECT invalid")).thenThrow(new SQLException("bad date expression","42000"));
+        assertThatThrownBy(()->{
+            try(var preview=gateway.openBackfillValidation()){
+                preview.validate(new Models.Draft("1",1,"demo","dws.minute_orders","dt","TEMPLATE","SELECT 1","",null,List.of(),"",null));
+                preview.validate(new Models.Draft("1",1,"demo","dws.minute_orders","dt","TEMPLATE","SELECT invalid","",null,List.of(),"",null));
+            }
+        }).isInstanceOf(JdbcDorisGateway.RemoteError.class).hasMessageContaining("bad date expression");
+        verify(connection,times(2)).close();
+    }
+
     @Test void utcFeTasksAreConvertedAndShanghaiDayFilterUsesUtcBoundaries()throws Exception {
         when(statement.executeQuery("SHOW VARIABLES LIKE 'system_time_zone'"))
             .thenAnswer(i->tableRows(new String[]{"Value"},List.of(List.of("UTC"))));

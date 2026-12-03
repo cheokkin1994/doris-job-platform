@@ -39,6 +39,7 @@ public class PlatformController {
     /** 提交已确认的立即执行预览，不接受客户端任意替换 SQL。 */
     @PostMapping("/jobs/{id}/run") public Operation manualRun(@PathVariable String id,@RequestBody ManualRunSubmit request,Principal principal){return manualRuns.submit(id,request,actor(principal));}
     /** 保存任务当前标签，不走版本发布流程。 */
+    @PutMapping("/jobs/{id}/description") public Operation saveJobDescription(@PathVariable String id,@RequestBody JobDescription request,Principal principal){return service.saveDescription(id,request,actor(principal));}
     @PutMapping("/jobs/{id}/tags") public Operation saveJobTags(@PathVariable String id,@RequestBody JobTags request,Principal principal){return service.saveTags(id,request,actor(principal));}
     public record QueryRequest(String sql,String versionId,String token){}
     /** 启动只读查询或读取指定查询的状态与结果。 */

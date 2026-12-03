@@ -74,6 +74,46 @@ public class JdbcDorisGateway implements DorisGateway {
         // 仅取查询元数据，验证目标字段数量；完整 SQL 中的列清单由 Doris EXPLAIN INSERT 进一步核对。
         rows("EXPLAIN INSERT INTO "+policy.table(d.target())+insertColumns(d)+" "+d.computeSql(),false);
     }
+    @Override public BackfillValidation openBackfillValidation(){return new PreviewValidation();}
+    /** 请求内缓存，只读取选中的表；读写账号连接分开，结束后全部释放。 */
+    private final class PreviewValidation implements BackfillValidation {
+        private Connection readConnection,writeConnection;
+        private final Map<String,List<String>> columns=new HashMap<>();
+        private final Map<String,List<Map<String,Object>>> metadata=new HashMap<>();
+        private Connection connection(boolean read)throws SQLException{
+            if(read){if(readConnection==null)readConnection=connect(true);return readConnection;}
+            if(writeConnection==null)writeConnection=connect(false);return writeConnection;
+        }
+        private List<Map<String,Object>> query(String sql,boolean read){
+            try(Statement statement=connection(read).createStatement()){
+                statement.setQueryTimeout(config.queryTimeoutSeconds());statement.setMaxRows(10000);
+                try(ResultSet result=statement.executeQuery(sql)){return maps(result);}
+            }catch(SQLException error){throw new RemoteError(error);}
+        }
+        private List<String> columns(String target){return columns.computeIfAbsent(target,key->{
+            policy.table(key);String[] parts=key.split("\\.");
+            try(PreparedStatement statement=connection(true).prepareStatement("SELECT COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION")){
+                statement.setString(1,parts[0]);statement.setString(2,parts[1]);statement.setQueryTimeout(config.queryTimeoutSeconds());
+                try(ResultSet result=statement.executeQuery()){List<String> names=new ArrayList<>();while(result.next())names.add(result.getString(1));return names;}
+            }catch(SQLException error){throw new RemoteError(error);}
+        });}
+        private List<Map<String,Object>> metadata(String sql){return metadata.computeIfAbsent(sql,key->query(key,false));}
+        public boolean tableExists(String target){return !columns(target).isEmpty();}
+        public void validate(Draft definition){
+            List<String> fields=columns(definition.target());require(!fields.isEmpty(),"目标表不存在或只读账号无权访问");
+            require(fields.contains(definition.dateColumn()),"目标表没有所选业务日期字段");
+            query("EXPLAIN "+definition.computeSql(),true);
+            query("EXPLAIN INSERT INTO "+policy.table(definition.target())+insertColumns(definition)+" "+definition.computeSql(),false);
+        }
+        public PartitionPlan planPartition(String target,String dateColumn,LocalDate day){
+            return partitionPlan(target,dateColumn,day,metadata("SHOW PARTITIONS FROM "+policy.table(target)),this::metadata);
+        }
+        public void close(){
+            try{if(readConnection!=null)readConnection.close();}
+            catch(SQLException error){throw new RemoteError(error);}
+            finally{try{if(writeConnection!=null)writeConnection.close();}catch(SQLException error){throw new RemoteError(error);}}
+        }
+    }
     /** 从完整 Job SQL 提取可选 INSERT 字段清单，保持写入列映射。 */
     private String insertColumns(Draft d) {
         if(!"FULL_SQL".equals(d.mode()))return "";
@@ -181,10 +221,14 @@ public class JdbcDorisGateway implements DorisGateway {
     }
     /** 只读检查分区和表结构，必要时生成待确认的建日分区 SQL。 */
     @Override public PartitionPlan planPartition(String target,String dateColumn,LocalDate day){
+        return partitionPlan(target,dateColumn,day,partitionRows(target),sql->rows(sql,false));
+    }
+    private PartitionPlan partitionPlan(String target,String dateColumn,LocalDate day,List<Map<String,Object>> parts,
+                                        java.util.function.Function<String,List<Map<String,Object>>> metadata){
         policy.table(target);policy.identifier(dateColumn);require(day!=null,"请选择业务日期");
-        List<Map<String,Object>> parts=partitionRows(target);String existing=existingPartition(parts,dateColumn,day);
+        String existing=existingPartition(parts,dateColumn,day);
         if(existing!=null)return new PartitionPlan(existing,null);
-        List<Map<String,Object>> definitions=rows("SHOW CREATE TABLE "+policy.table(target),false);
+        List<Map<String,Object>> definitions=metadata.apply("SHOW CREATE TABLE "+policy.table(target));
         require(definitions.size()==1,"无法读取目标表结构");
         String ddl=field(definitions.getFirst(),"Create Table");
         String col="`?"+Pattern.quote(dateColumn)+"`?";
@@ -192,7 +236,7 @@ public class JdbcDorisGateway implements DorisGateway {
         boolean manual= !Pattern.compile("(?i)AUTO\\s+PARTITION").matcher(ddl).find()
             &&Pattern.compile("(?is)PARTITION\\s+BY\\s+RANGE\\s*\\(\\s*"+col+"\\s*\\)").matcher(ddl).find();
         require(dailyAuto||manual,"自动建分区仅支持所选日期字段的单列日范围表，不支持月、小时、分钟或复合分区");
-        boolean dateType=rows("DESC "+policy.table(target),false).stream().anyMatch(r->field(r,"Field").equals(dateColumn)
+        boolean dateType=metadata.apply("DESC "+policy.table(target)).stream().anyMatch(r->field(r,"Field").equals(dateColumn)
             &&field(r,"Type").toUpperCase(Locale.ROOT).matches("DATE(?:V2)?|DATETIME(?:V2)?(?:\\(\\d+\\))?"));
         require(dateType,"业务日期字段必须是 DATE 或 DATETIME 类型");
         String name="p"+day.toString().replace("-","")+"000000";

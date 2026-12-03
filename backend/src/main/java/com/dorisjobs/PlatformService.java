@@ -83,7 +83,7 @@ public class PlatformService {
     /** 读取平台 Job；需要重载时核对 Doris 状态，查询失败则返回保存记录和提示。 */
     public Map<String,Object> jobs(boolean reload){List<Job> stored=store.jobs();String warning=null;
         if(reload){try{Map<String,DorisGateway.NativeJob> remote=new HashMap<>();for(var j:doris.jobs())remote.put(j.id(),j);
-            stored=stored.stream().map(j->{if(j.nativeId()==null||"DELETED".equals(j.status()))return j;var n=remote.get(j.nativeId());return new Job(j.id(),j.name(),j.target(),n==null?"MISSING":n.status(),j.version(),j.nativeName(),j.nativeId(),j.createdAt(),j.tags(),j.versions());}).toList();
+            stored=stored.stream().map(j->{if(j.nativeId()==null||"DELETED".equals(j.status()))return j;var n=remote.get(j.nativeId());return new Job(j.id(),j.name(),j.target(),n==null?"MISSING":n.status(),j.version(),j.nativeName(),j.nativeId(),j.createdAt(),j.tags(),j.versions(),j.description());}).toList();
         }catch(Exception e){warning=JdbcDorisGateway.redact(e.getMessage());}}
         Map<String,Object> result=new LinkedHashMap<>();result.put("jobs",stored);result.put("warning",warning);return result;
     }
@@ -172,6 +172,23 @@ public class PlatformService {
             store.updateOperation(op.id(),"SUCCEEDED",null,payload);return store.operation(op.id());
         });
     }
+    public synchronized Operation saveDescription(String id,JobDescription request,String actor){
+        require(request!=null&&request.description()!=null,"请提供任务备注");
+        require(request.description().length()<=2000,"任务备注最多 2000 字");
+        var previous=store.byKey(request.requestKey(),actor);
+        if(previous.isPresent()){
+            require("DESCRIPTION_UPDATE".equals(previous.get().type())&&id.equals(previous.get().jobId())
+                &&Objects.equals(previous.get().payload().get("submission"),store.object(store.json(request))),"请求标识已被其他内容使用");
+            return previous.get();
+        }
+        return store.tx(()->{
+            Job job=store.jobSummary(id);Map<String,Object> payload=base(job,job.version());
+            payload.put("previousDescription",job.description());payload.put("description",request.description());payload.put("submission",request);
+            Operation op=store.begin(request.requestKey(),actor,"DESCRIPTION_UPDATE",payload);
+            store.saveJobDescription(id,request.baseVersion(),request.description());
+            store.updateOperation(op.id(),"SUCCEEDED",null,payload);return store.operation(op.id());
+        });
+    }
     /** 按平台保存的 ID 和名称确认远端 Job 身份，避免操作其他调度。 */
     private DorisGateway.NativeJob nativeJob(Job job){return doris.jobs().stream().filter(n->n.id().equals(job.nativeId())&&n.name().equals(job.nativeName())).findFirst().orElseThrow(()->new IllegalArgumentException("原 Doris Job 已不存在或发生变化，请重新加载"));}
     /** 检查远端是否仍有活动 Task；有任务运行时拒绝切换或写入操作。 */
@@ -225,26 +242,28 @@ public class PlatformService {
         Draft source=version.definition();String target=source.target();if("TEST".equals(b.environment())){String[] parts=target.split("\\.");target=parts[0]+config.doris().testDatabaseSuffix()+"."+parts[1];}
         final String selectedTarget=target;
         policy.table(target);
-        boolean missing=doris.tables().stream().noneMatch(t->t.name().equals(selectedTarget));
-        require(!missing||"TEST".equals(b.environment()),"目标表不存在或无权访问");
-        require(!"TEST".equals(b.environment())||!target.equals(source.target()),"测试库后缀不能为空，测试回填不能写入正式目标表");
-        List<String> tableCreates=missing?List.of("CREATE DATABASE IF NOT EXISTS "+policy.identifier(target.split("\\.")[0])+";",
-                "CREATE TABLE IF NOT EXISTS "+policy.table(target)+" LIKE "+policy.table(source.target())+";"):List.of();
-        String validationTarget=missing?source.target():target;
-        previews.entrySet().removeIf(e->e.getValue().at().isBefore(Instant.now().minusSeconds(600)));require(previews.size()<200,"预览数量过多，请稍后再试");
-        String token=UUID.randomUUID().toString(),batchLabel="bf_"+token.replace("-","");List<BackfillStep> steps=new ArrayList<>();Map<String,String> partitionCreates=new LinkedHashMap<>();
-        for(LocalDate day=b.start();!day.isAfter(b.end());day=day.plusDays(1)){
-            String sql=policy.renderDate(b.sql(),day,b.templateMode());
-            doris.validate(new Draft(job.id(),job.version(),source.name(),validationTarget,source.dateColumn(),"TEMPLATE",sql,"",source.schedule(),source.tagIds(),"",null));
-            var partitionPlan=doris.planPartition(validationTarget,source.dateColumn(),day);
-            String part=partitionPlan.name(),label=batchLabel+"_"+day.toString().replace("-","");
-            String write="INSERT OVERWRITE TABLE "+policy.table(target)+"\nPARTITION ("+policy.identifier(part)+")\nWITH LABEL "+label+"\n"+sql+";";
-            if(partitionPlan.createSql()!=null)partitionCreates.put(day.toString(),partitionPlan.createSql().replace(policy.table(validationTarget),policy.table(target)));
-            steps.add(new BackfillStep(day.toString(),part,label,write,"QUEUED",1,null,null,null,null));
+        try(var checks=doris.openBackfillValidation()){
+            boolean missing=!checks.tableExists(selectedTarget);
+            require(!missing||"TEST".equals(b.environment()),"目标表不存在或无权访问");
+            require(!"TEST".equals(b.environment())||!target.equals(source.target()),"测试库后缀不能为空，测试回填不能写入正式目标表");
+            List<String> tableCreates=missing?List.of("CREATE DATABASE IF NOT EXISTS "+policy.identifier(target.split("\\.")[0])+";",
+                    "CREATE TABLE IF NOT EXISTS "+policy.table(target)+" LIKE "+policy.table(source.target())+";"):List.of();
+            String validationTarget=missing?source.target():target;
+            previews.entrySet().removeIf(e->e.getValue().at().isBefore(Instant.now().minusSeconds(600)));require(previews.size()<200,"预览数量过多，请稍后再试");
+            String token=UUID.randomUUID().toString(),batchLabel="bf_"+token.replace("-","");List<BackfillStep> steps=new ArrayList<>();Map<String,String> partitionCreates=new LinkedHashMap<>();
+            for(LocalDate day=b.start();!day.isAfter(b.end());day=day.plusDays(1)){
+                String sql=policy.renderDate(b.sql(),day,b.templateMode());
+                checks.validate(new Draft(job.id(),job.version(),source.name(),validationTarget,source.dateColumn(),"TEMPLATE",sql,"",source.schedule(),source.tagIds(),"",null));
+                var partitionPlan=checks.planPartition(validationTarget,source.dateColumn(),day);
+                String part=partitionPlan.name(),label=batchLabel+"_"+day.toString().replace("-","");
+                String write="INSERT OVERWRITE TABLE "+policy.table(target)+"\nPARTITION ("+policy.identifier(part)+")\nWITH LABEL "+label+"\n"+sql+";";
+                if(partitionPlan.createSql()!=null)partitionCreates.put(day.toString(),partitionPlan.createSql().replace(policy.table(validationTarget),policy.table(target)));
+                steps.add(new BackfillStep(day.toString(),part,label,write,"QUEUED",1,null,null,null,null));
+            }
+            int size=batchSize(b);
+            Backfill definition=new Backfill(b.jobId(),b.version(),b.environment(),b.mode(),b.templateMode(),b.start(),b.end(),b.sql(),size);
+            BackfillPreview preview=new BackfillPreview(token,definition,target,steps,partitionCreates,tableCreates);previews.put(token,new PreviewEntry(preview,Instant.now()));return preview;
         }
-        int size=batchSize(b);
-        Backfill definition=new Backfill(b.jobId(),b.version(),b.environment(),b.mode(),b.templateMode(),b.start(),b.end(),b.sql(),size);
-        BackfillPreview preview=new BackfillPreview(token,definition,target,steps,partitionCreates,tableCreates);previews.put(token,new PreviewEntry(preview,Instant.now()));return preview;
     }
     /** 确认并保存单 Job 回填请求，再加入后台执行队列。 */
     public synchronized Operation submitBackfill(BackfillSubmit request,String actor){
@@ -388,7 +407,7 @@ public class PlatformService {
                     String code="CREATE_PARTITION_"+step.date().replace("-","");
                     if(plan.createSql()!=null)store.step(id,code,step.attempt(),plan.createSql(),"RUNNING",null);
                     try{
-                        require(doris.ensurePartition(initial.target(),version.definition().dateColumn(),LocalDate.parse(step.date())).equals(step.partition()),"分区结构已变化，请重新预览");
+                        if(plan.createSql()!=null)require(doris.ensurePartition(initial.target(),version.definition().dateColumn(),LocalDate.parse(step.date())).equals(step.partition()),"分区结构已变化，请重新预览");
                         if(plan.createSql()!=null)store.step(id,code,step.attempt(),plan.createSql(),"SUCCEEDED",null);
                     }catch(Exception error){
                         if(plan.createSql()!=null)store.step(id,code,step.attempt(),plan.createSql(),error instanceof JdbcDorisGateway.RemoteError remote&&remote.uncertain()?"PENDING_CONFIRMATION":"FAILED",JdbcDorisGateway.redact(error.getMessage()));

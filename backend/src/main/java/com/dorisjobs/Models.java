@@ -10,7 +10,10 @@ public final class Models {
     public record Schedule(String type, Integer interval, String unit, String at, String starts, String ends) {}
     public record Draft(String jobId, int baseVersion, String name, String target, String dateColumn,
                         String mode, String computeSql, String nativeSql, Schedule schedule,
-                        List<String> tagIds, String publishNote, Integer rollbackFrom) {
+                        List<String> tagIds, String publishNote, Integer rollbackFrom, String description) {
+        public Draft(String jobId,int baseVersion,String name,String target,String dateColumn,String mode,String computeSql,String nativeSql,Schedule schedule,List<String> tagIds,String publishNote,Integer rollbackFrom) {
+            this(jobId,baseVersion,name,target,dateColumn,mode,computeSql,nativeSql,schedule,tagIds,publishNote,rollbackFrom,null);
+        }
         /** 未填写业务日期字段时使用 dt。 */
         public Draft { if(dateColumn==null||dateColumn.isBlank())dateColumn="dt"; }
     }
@@ -22,12 +25,17 @@ public final class Models {
     public record Version(String id, int number, Draft definition, String ddl, String nativeName,
                           String nativeId, String publishedAt, List<Tag> tags) {}
     public record Job(String id, String name, String target, String status, int version, String nativeName,
-                      String nativeId, String createdAt, List<Tag> tags, List<Version> versions) {}
+                      String nativeId, String createdAt, List<Tag> tags, List<Version> versions, String description) {
+        public Job(String id,String name,String target,String status,int version,String nativeName,String nativeId,String createdAt,List<Tag> tags,List<Version> versions) {
+            this(id,name,target,status,version,nativeName,nativeId,createdAt,tags,versions,"");
+        }
+    }
     public record Validation(String versionId, String jobId, String token, Draft definition, String ddl) {}
     public record Publish(String versionId, String token, String queryId, boolean confirmed, String publishNote,
                           List<String> tagIds, String requestKey) {}
     public record ManualRunPreview(String token,String jobId,String name,String versionId,int version,String target,String label,String sql,String expiresAt) {}
     public record ManualRunSubmit(String token,boolean confirmed,String requestKey) {}
+    public record JobDescription(int baseVersion, String description, String requestKey) {}
     public record JobTags(int baseVersion, List<String> tagIds, String requestKey) {}
     public record Action(String action, String confirmName, String requestKey) {}
     public record Backfill(String jobId, int version, String environment, String mode, String templateMode,
