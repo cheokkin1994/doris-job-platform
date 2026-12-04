@@ -7,6 +7,8 @@ import java.util.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Service;
+import java.util.concurrent.*;
+import jakarta.annotation.PreDestroy;
 
 @Service
 public class BatchBackfillService {
@@ -22,17 +24,55 @@ public class BatchBackfillService {
         String sql=BackfillTemplates.suggest(selected.definition().computeSql(),selected.definition().dateColumn());
         return Map.of("sql",sql,"templateMode","SINGLE_DAY","dateColumn",selected.definition().dateColumn());
     }
+    private static class Progress {
+        final String actor; final int total; volatile int completed; volatile String status="QUEUED", error; volatile BatchBackfillPreview result; final Instant created=Instant.now();
+        Progress(String actor,int total){this.actor=actor;this.total=total;}
+    }
+    private final Map<String,Progress> progress=new ConcurrentHashMap<>();
+    private final ExecutorService previewWorker=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(9));
+    @PreDestroy public void close(){previewWorker.shutdownNow();}
+    private void validateRequest(BatchBackfill request){
+        require(request!=null&&request.jobs()!=null&&!request.jobs().isEmpty(),"请至少选择一个 Job");
+        require(request.jobs().stream().map(Backfill::jobId).distinct().count()==request.jobs().size(),"同一个 Job 不能重复选择");
+        long units=0;
+        for(Backfill b:request.jobs()){
+            require(b.start()!=null&&b.end()!=null&&!b.end().isBefore(b.start()),"请选择正确的日期范围");
+            units+=java.time.temporal.ChronoUnit.DAYS.between(b.start(),b.end())+1;
+            require(units<=10000,"单批最多预览 10000 个 Job 日期组合，请缩小日期范围或分批提交");
+        }
+    }
+    public synchronized Map<String,Object> startPreview(BatchBackfill request,String actor){
+        validateRequest(request);
+        progress.entrySet().removeIf(e->Set.of("SUCCEEDED","FAILED").contains(e.getValue().status)&&e.getValue().created.isBefore(Instant.now().minusSeconds(1200)));
+        require(progress.size()<10,"批量预览过多，请稍后再试");
+        String id=UUID.randomUUID().toString();Progress state=new Progress(actor,request.jobs().size());progress.put(id,state);
+        try{previewWorker.submit(()->{
+            state.status="RUNNING";
+            try{state.result=buildPreview(request,actor,state);state.status="SUCCEEDED";}
+            catch(Exception e){state.error=JdbcDorisGateway.redact(e.getMessage());state.status="FAILED";}
+        });}catch(RejectedExecutionException e){progress.remove(id);throw new IllegalArgumentException("预览队列已满，请稍后再试");}
+        return Map.of("id",id);
+    }
+    public Map<String,Object> previewProgress(String id,String actor){
+        Progress state=progress.get(id);require(state!=null&&state.actor.equals(actor),"预览不存在或不属于当前用户，请重新预览");
+        Map<String,Object> result=new LinkedHashMap<>();result.put("status",state.status);result.put("completed",state.completed);result.put("total",state.total);
+        if(state.error!=null)result.put("error",state.error);
+        if("SUCCEEDED".equals(state.status))result.put("preview",compact(state.result));return result;
+    }
     /** 校验多选数量及总日期量，逐个只读预览并收集问题，全部通过才允许提交。 */
     public synchronized BatchBackfillPreview preview(BatchBackfill request,String actor){
-        require(request!=null&&request.jobs()!=null&&!request.jobs().isEmpty()&&request.jobs().size()<=50,"请选择 1～50 个 Job");
-        require(request.jobs().stream().map(Backfill::jobId).distinct().count()==request.jobs().size(),"同一个 Job 不能重复选择");
-        long units=0;for(Backfill b:request.jobs()){require(b.start()!=null&&b.end()!=null&&!b.end().isBefore(b.start()),"请选择正确的日期范围");units+=java.time.temporal.ChronoUnit.DAYS.between(b.start(),b.end())+1;}
-        require(units<=10000,"单批最多预览 10000 个 Job 日期组合，请分批提交");
+        validateRequest(request);return buildPreview(request,actor,null);
+    }
+    private final Object previewBuildLock=new Object();
+    private BatchBackfillPreview buildPreview(BatchBackfill request,String actor,Progress state){
+        synchronized(previewBuildLock){return buildPreviewLocked(request,actor,state);}
+    }
+    private BatchBackfillPreview buildPreviewLocked(BatchBackfill request,String actor,Progress state){
         previews.entrySet().removeIf(e->Instant.parse(e.getValue().preview().expiresAt()).isBefore(Instant.now()));require(previews.size()<10,"批量预览过多，请稍后再试");
         List<BackfillPreview> result=new ArrayList<>();List<Map<String,String>> issues=new ArrayList<>();
-        for(Backfill definition:request.jobs())try{result.add(platform.preview(definition));}catch(Exception e){issues.add(Map.of("jobId",definition.jobId(),"error",JdbcDorisGateway.redact(e.getMessage())));}
+        for(Backfill definition:request.jobs())try{result.add(platform.preview(definition,false));}catch(Exception e){issues.add(Map.of("jobId",definition.jobId(),"error",JdbcDorisGateway.redact(e.getMessage())));}finally{if(state!=null)state.completed++;}
         String token=UUID.randomUUID().toString();var preview=new BatchBackfillPreview(token,result,issues,Instant.now().plusSeconds(600).toString());
-        if(issues.isEmpty())previews.put(token,new Entry(preview,actor));return preview;
+        if(issues.isEmpty()){platform.retainBatchPreviews(result);previews.put(token,new Entry(preview,actor));}return preview;
     }
     public Map<String,Object> compact(BatchBackfillPreview preview){
         List<Map<String,Object>> jobs=new ArrayList<>();for(var entry:preview.jobs()){

@@ -60,7 +60,7 @@ public class PlatformStore {
         }
         saveOverviewRows(""+id,snapshot.get("jobs"));Map<String,Object> result=new LinkedHashMap<>(snapshot);result.put("id",""+id);return result;
     });}
-    private void saveOverviewRows(String id,Object raw){if(!(raw instanceof List<?> rows))return;int index=0;for(Object value:rows){var row=object(json(value));db.update("INSERT INTO overview_job_detail(snapshot_id,ordinal_no,job_id,name,target,status,has_data,row_json) VALUES(?,?,?,?,?,?,?,?)",id,index++,row.get("jobId"),row.get("name"),row.get("target"),row.get("latestStatus"),row.get("hasTodayData")==null?"unknown":row.get("hasTodayData").toString(),json(row));}}
+    private void saveOverviewRows(String id,Object raw){if(!(raw instanceof List<?> rows))return;int index=0;for(Object value:rows){var row=object(json(value));db.update("INSERT INTO overview_job_detail(snapshot_id,ordinal_no,job_id,name,target,status,has_data,row_json) VALUES(?,?,?,?,?,?,?,?)",id,index++,row.get("jobId"),row.get("name"),row.get("target"),row.get("latestStatus"),Boolean.TRUE.equals(row.get("dataExcluded"))?"excluded":row.get("hasTodayData")==null?"unknown":row.get("hasTodayData").toString(),json(row));}}
     public synchronized void ensureOverviewDetails(String id){
         if(db.queryForObject("SELECT COUNT(*) FROM overview_job_detail WHERE snapshot_id=?",Long.class,id)>0)return;
         var old=db.query("SELECT snapshot_json FROM daily_overview_snapshot WHERE snapshot_id=?",(r,n)->object(r.getString(1)),id);if(!old.isEmpty())tx(()->{saveOverviewRows(id,old.getFirst().get("jobs"));return null;});
@@ -198,10 +198,10 @@ public class PlatformStore {
     public List<Operation> activeOperations(){return db.query("SELECT * FROM operation_request WHERE status IN ('RUNNING','QUEUED','PENDING_CONFIRMATION') ORDER BY request_id DESC",this::operationRow);}
     public List<Operation> trackedBackfills(){return db.query("SELECT * FROM operation_request WHERE operation_type='BACKFILL' AND (status IN ('RUNNING','QUEUED') OR JSON_EXTRACT(request_payload,'$.pausedJobs') IS NOT NULL)",this::operationRow);}
     public List<Operation> pendingPublishRestores(){return db.query("SELECT * FROM operation_request WHERE operation_type IN ('PUBLISH','ROLLBACK') AND JSON_EXTRACT(request_payload,'$.publishPausedJob') IS NOT NULL",this::operationRow);}
-    /** 只读取本日可能影响成功统计的操作，避免把发布和回填载荷读入内存。 */
+    /** 只读取本日可能影响成功统计的操作，包含正式回填，排除发布和管理操作。 */
     public List<Operation> overviewOperations(java.time.LocalDate day){
         var start=day.atStartOfDay().minusHours(8);var end=start.plusDays(1);
-        return db.query("SELECT * FROM operation_request WHERE operation_type IN ('MANUAL_RUN','TASK_RETRY') AND ((finished_at>=? AND finished_at<?) OR (finished_at IS NULL AND created_at>=? AND created_at<?))",this::operationRow,start,end,start,end);
+        return db.query("SELECT * FROM operation_request WHERE operation_type IN ('MANUAL_RUN','TASK_RETRY','BACKFILL') AND ((finished_at>=? AND finished_at<?) OR (finished_at IS NULL AND created_at>=? AND created_at<?))",this::operationRow,start,end,start,end);
     }
     /** 概览只装载当前配置和历史原生 ID，历史 SQL 不参与统计。 */
     public List<Job> overviewJobs(){

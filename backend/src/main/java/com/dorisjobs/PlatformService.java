@@ -232,7 +232,8 @@ public class PlatformService {
         });}catch(RejectedExecutionException e){scheduled.remove(op.id());store.updateOperation(op.id(),"FAILED","后台队列已满，本次请求未执行",op.payload());}
     }
     /** 只读验证回填范围与模板，生成覆盖、测试建表和分区准备 SQL，确认前不写入。 */
-    public BackfillPreview preview(Backfill b){
+    public BackfillPreview preview(Backfill b){return preview(b,true);}
+    BackfillPreview preview(Backfill b,boolean cache){
         require(b!=null&&b.start()!=null&&b.end()!=null&&!b.end().isBefore(b.start()),"请选择正确的起止日期");
         long days=java.time.temporal.ChronoUnit.DAYS.between(b.start(),b.end())+1;require(days<=config.maxBackfillDays(),"回填最多 "+config.maxBackfillDays()+" 天");
         require(Set.of("DAILY","BATCH").contains(b.mode())&&Set.of("TEST","PROD").contains(b.environment()),"请选择执行方式和环境");
@@ -249,7 +250,7 @@ public class PlatformService {
             List<String> tableCreates=missing?List.of("CREATE DATABASE IF NOT EXISTS "+policy.identifier(target.split("\\.")[0])+";",
                     "CREATE TABLE IF NOT EXISTS "+policy.table(target)+" LIKE "+policy.table(source.target())+";"):List.of();
             String validationTarget=missing?source.target():target;
-            previews.entrySet().removeIf(e->e.getValue().at().isBefore(Instant.now().minusSeconds(600)));require(previews.size()<200,"预览数量过多，请稍后再试");
+
             String token=UUID.randomUUID().toString(),batchLabel="bf_"+token.replace("-","");List<BackfillStep> steps=new ArrayList<>();Map<String,String> partitionCreates=new LinkedHashMap<>();
             for(LocalDate day=b.start();!day.isAfter(b.end());day=day.plusDays(1)){
                 String sql=policy.renderDate(b.sql(),day,b.templateMode());
@@ -262,8 +263,14 @@ public class PlatformService {
             }
             int size=batchSize(b);
             Backfill definition=new Backfill(b.jobId(),b.version(),b.environment(),b.mode(),b.templateMode(),b.start(),b.end(),b.sql(),size);
-            BackfillPreview preview=new BackfillPreview(token,definition,target,steps,partitionCreates,tableCreates);previews.put(token,new PreviewEntry(preview,Instant.now()));return preview;
+            BackfillPreview preview=new BackfillPreview(token,definition,target,steps,partitionCreates,tableCreates);if(cache)retainBatchPreviews(List.of(preview));return preview;
         }
+    }
+    synchronized void retainBatchPreviews(List<BackfillPreview> batch){
+        previews.entrySet().removeIf(e->e.getValue().at().isBefore(Instant.now().minusSeconds(600)));
+        long steps=previews.values().stream().mapToLong(e->e.preview().steps().size()).sum()+batch.stream().mapToLong(p->p.steps().size()).sum();
+        require(steps<=100000,"预览缓存已满，请稍后再试");
+        Instant now=Instant.now();for(var preview:batch)previews.put(preview.token(),new PreviewEntry(preview,now));
     }
     /** 确认并保存单 Job 回填请求，再加入后台执行队列。 */
     public synchronized Operation submitBackfill(BackfillSubmit request,String actor){
@@ -278,7 +285,12 @@ public class PlatformService {
             payload.put("requestIds",children.stream().map(Operation::id).toList());
             store.updateOperation(root.id(),"SUCCEEDED",null,payload);return children;
         });
-        for(Operation op:operations)enqueue(op,this::runBackfill);
+        List<Operation> queued=operations.stream().filter(op->"QUEUED".equals(op.status())&&scheduled.add(op.id())).toList();
+        if(!queued.isEmpty())try{worker.submit(()->{
+            for(Operation op:queued)try{runBackfill(store.operation(op.id()));}
+            catch(Exception e){store.updateOperation(op.id(),"PENDING_CONFIRMATION",JdbcDorisGateway.redact(e.getMessage()),store.operation(op.id()).payload());}
+            finally{scheduled.remove(op.id());}
+        });}catch(RejectedExecutionException e){for(Operation op:queued){scheduled.remove(op.id());store.updateOperation(op.id(),"FAILED","后台队列已满，本次请求未执行",op.payload());}}
         return operations.stream().map(op->store.operation(op.id())).toList();
     }
     /** 校验确认、预览有效期和生效版本，去重并保存回填 SQL 快照。 */

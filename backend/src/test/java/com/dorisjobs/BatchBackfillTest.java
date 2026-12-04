@@ -37,6 +37,30 @@ class BatchBackfillTest {
         assertThatThrownBy(()->batch.submit(new BatchBackfillSubmit(preview.token(),true,UUID.randomUUID().toString()),"test")).hasMessageContaining("已提交");
         verify(doris,times(2)).writeBatch(anyList());for(var job:jobs)assertThat(store.job(job.id()).version()).isEqualTo(job.version());
     }
+    @Test void aBatchLargerThanWorkerQueueRunsEveryJobWithoutQueueOverflow(){
+        Draft source=store.jobs().getFirst().versions().getFirst().definition();
+        LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        List<BackfillPreview> previews=new ArrayList<>();
+        for(int i=0;i<140;i++){
+            String target="dws.batch_"+i,name="queue_test_"+i;
+            Draft draft=new Draft(null,0,name,target,source.dateColumn(),"TEMPLATE",source.computeSql(),"",new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null);
+            var validated=store.saveValidated(draft,name,"CREATE JOB "+name,"test");
+            var version=store.version(validated.versionId());
+            store.activate(version,doris.create(name,version.ddl()),List.of(),"");
+            Backfill definition=new Backfill(validated.jobId(),1,"PROD","DAILY","SINGLE_DAY",day,day,"SELECT ${dt}",1);
+            previews.add(new BackfillPreview(UUID.randomUUID().toString(),definition,target,List.of(new BackfillStep(day.toString(),"p1","label_"+i,"INSERT ...","QUEUED",1,null,null,null,null))));
+        }
+        platform.retainBatchPreviews(previews);
+        doReturn(new DorisGateway.PartitionPlan("p1",null)).when(doris).planPartition(anyString(),anyString(),any());
+        doReturn(List.of(new DorisGateway.WriteResult("SUCCEEDED",null,null,null))).when(doris).writeBatch(anyList());
+        List<BackfillSubmit> submissions=previews.stream().map(p->new BackfillSubmit(p.token(),true,UUID.randomUUID().toString())).toList();
+        var operations=platform.submitBackfills(submissions,"test","large-batch",UUID.randomUUID().toString());
+        assertThat(operations).hasSize(140);
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(()->{
+            for(var op:operations)assertThat(store.operation(op.id()).status()).isEqualTo("SUCCEEDED");
+        });
+        verify(doris,times(140)).writeBatch(anyList());
+    }
     @Test void anyInvalidTemplatePreventsBatchSubmission(){
         var definitions=new ArrayList<>(definition(jobs()).jobs());var old=definitions.getLast();definitions.set(1,new Backfill(old.jobId(),old.version(),old.environment(),old.mode(),old.templateMode(),old.start(),old.end(),"SELECT 1",1));
         int before=store.operations().size();var preview=batch.preview(new BatchBackfill(definitions),"test");assertThat(preview.issues()).hasSize(1);

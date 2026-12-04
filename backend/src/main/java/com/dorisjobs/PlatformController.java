@@ -67,6 +67,8 @@ public class PlatformController {
     @GetMapping("/jobs/{id}/backfill-template") public Map<String,String> backfillTemplate(@PathVariable String id,@RequestParam int version){return batchBackfill.template(id,version);}
     /** 生成多 Job 回填预览，绑定当前操作者并收集校验问题。 */
     @PostMapping("/backfills/batch-preview") public Object batchPreview(@RequestBody BatchBackfill request,Principal principal,@RequestParam(defaultValue="false")boolean compact){var preview=batchBackfill.preview(request,actor(principal));return compact?batchBackfill.compact(preview):preview;}
+    @PostMapping("/backfills/batch-preview/start") public Map<String,Object> startBatchPreview(@RequestBody BatchBackfill request,Principal principal){return batchBackfill.startPreview(request,actor(principal));}
+    @GetMapping("/backfills/batch-preview/progress/{id}") public Map<String,Object> batchPreviewProgress(@PathVariable String id,Principal principal){return batchBackfill.previewProgress(id,actor(principal));}
     @GetMapping("/backfills/batch-preview/{token}/step") public Map<String,Object> previewStep(@PathVariable String token,@RequestParam String jobId,@RequestParam String date,Principal principal){return batchBackfill.previewStep(token,actor(principal),jobId,date);}
     /** 接收多 Job 预览确认并返回各子回填请求。 */
     @PostMapping("/backfills/batch") public List<Operation> batchBackfill(@RequestBody BatchBackfillSubmit request,Principal principal){return batchBackfill.submit(request,actor(principal));}

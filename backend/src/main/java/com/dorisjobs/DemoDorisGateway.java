@@ -35,6 +35,20 @@ public class DemoDorisGateway implements DorisGateway {
         }catch(SQLException e){throw new IllegalStateException(e);}
         for(Job j:store.jobs())if(j.nativeId()!=null&&!"DELETED".equals(j.status()))jobs.put(j.nativeId(),new NativeJob(j.nativeId(),j.nativeName(),j.status(),j.versions().stream().filter(v->v.number()==j.version()).findFirst().map(Version::ddl).orElse("")));
     }
+    /** 批量验收专用：仅在本地演示库准备源数据和 150 张独立结果表。 */
+    void prepareAcceptanceTables(){
+        try(Connection c=DriverManager.getConnection(url);Statement s=c.createStatement()){
+            LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+            for(int n=0;n<4;n++)s.executeUpdate("INSERT INTO ods.business_events VALUES (DATE '"+today+"','"+(n%2==0?"orders":"payments")+"',"+(100+n*25)+")");
+            for(int i=1;i<=150;i++){
+                String target="dws.acceptance_"+String.format("%03d",i);
+                s.execute("CREATE TABLE "+target+" AS SELECT * FROM dws.daily_summary WHERE 1=0");
+                s.executeUpdate("INSERT INTO "+target+" SELECT biz_date,business_code,COUNT(*),SUM(amount) FROM ods.business_events WHERE biz_date=DATE '"+today.minusDays(1)+"' GROUP BY biz_date,business_code");
+                s.executeUpdate("INSERT INTO "+target+" VALUES (DATE '"+today+"','stale_demo',1,-1)");
+                createdTables.put(target,new TableInfo(target,List.of("biz_date","business_code","event_count","amount")));
+            }
+        }catch(SQLException e){throw new IllegalStateException("无法准备本地批量验收表",e);}
+    }
     /** 把演示使用的 Doris 日期表达式转换为 H2 可执行语法。 */
     private String demoSql(String sql){return sql.replaceAll("(?i)DATE_SUB\\s*\\(\\s*CURRENT_DATE\\s*\\(\\s*\\)\\s*,\\s*INTERVAL\\s+(\\d+)\\s+DAY\\s*\\)","DATEADD('DAY', -$1, CURRENT_DATE)");}
     /** 返回演示库表及动态创建的测试表字段。 */

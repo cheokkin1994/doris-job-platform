@@ -68,6 +68,17 @@ test('backfill select-all spans matching pages and preserves selection while pag
   await state.loadChoices();assert.equal(state.filtered.value.length,20)
   await state.selectResults();assert.equal(state.chosen.value.length,25)
   await state.loadChoices(2);assert.equal(state.filtered.value.length,5);assert.equal(state.selected.value.length,25)
-  count=51;await state.selectResults();assert.match(state.error.value,/50/);assert.equal(state.chosen.value.length,25)
+  count=201;await state.selectResults();assert.equal(state.error.value,'');assert.equal(state.chosen.value.length,201)
+  assert.equal(state.configs['201'].loading,false);assert.ok(state.configs['201'].sql)
+  assert.equal(state.pagedSelected.value.length,10)
+  state.configPage.value=21;assert.equal(state.pagedSelected.value.length,1)
+  assert.equal(state.selected.value.length,201)
+  state.preview.value={jobs:state.selected.value.map(j=>({definition:{jobId:j.id},steps:[]}))}
+  state.previewPage.value=21;assert.equal(state.pagedPreviews.value.length,1)
+  assert.equal(state.preview.value.jobs.length,201)
+  state.clearPreview();assert.equal(state.previewPage.value,1)
+  state.form.start='2026-01-01';state.form.end='2026-12-31'
+  await state.validate();assert.match(state.error.value,/10000/)
+  assert.equal(state.busy.value,false)
  }finally{scope.stop();globalThis.fetch=original;await unlink(temporary).catch(()=>{})}
 })
