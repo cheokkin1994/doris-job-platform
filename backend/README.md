@@ -67,7 +67,7 @@ prod 仅使用根目录 `mysql/init.sql` 初始化。`src/main/resources/demo-sc
 
 停止接口需要 CSRF 凭证，按操作 ID 幂等设置持久化的停止标记，将未下发日期设为 `STOPPED`；已下发日期继续查询 Doris，成功就记为 `SUCCEEDED`。读取或重载不重发已下发 SQL，尚未停止的任务可继续尚未下发的后续批次。查询失败保留原状态并返回 `payload.refreshError`。回填结果不使用 `PENDING_CONFIRMATION`；这个状态仍用于原有发布和管理操作。
 
-已有 MySQL 平台库升级前先停服务，再执行 `mysql/migrations/001_backfill_stop.sql`。demo 的 H2 枚举在启动时自动升级；具体停止、重试与恢复规则见根目录 README。
+新建 MySQL 平台库时，`mysql/init.sql` 已包含回填所用的 `STOPPED` 状态。demo 的 H2 枚举在启动时自动升级。具体停止、重试与恢复规则见[功能与实现说明](../docs/功能与实现说明.md)。
 
 ## 定时 Job 自动重跑
 
