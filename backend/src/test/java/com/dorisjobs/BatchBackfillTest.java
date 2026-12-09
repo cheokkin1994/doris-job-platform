@@ -22,7 +22,7 @@ class BatchBackfillTest {
     List<Job> jobs(){
         Job first=store.jobs().getFirst();Draft old=first.versions().getFirst().definition();
         var validation=platform.validate(new Draft(null,0,"second","dws_test.daily_summary",old.dateColumn(),"TEMPLATE",old.computeSql(),"",new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null),"test");
-        var version=store.version(validation.versionId());store.activate(version,doris.create(version.nativeName(),version.ddl()),List.of(),"");return List.of(first,store.job(validation.jobId()));
+        var version=store.version(validation.versionId());store.activate(version,doris.create(version.nativeName(),version.ddl(),version.definition().target()),List.of(),"");return List.of(first,store.job(validation.jobId()));
     }
     BatchBackfill definition(List<Job> jobs){LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));return new BatchBackfill(jobs.stream().map(j->new Backfill(j.id(),j.version(),"PROD","DAILY","SINGLE_DAY",today,today,batch.template(j.id(),j.version()).get("sql"),1)).toList());}
     @Test void todayCanBeRebuiltForMultipleJobsOnlyAfterConfirmationAndReplaysDoNotResubmit(){
@@ -46,7 +46,7 @@ class BatchBackfillTest {
             Draft draft=new Draft(null,0,name,target,source.dateColumn(),"TEMPLATE",source.computeSql(),"",new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null);
             var validated=store.saveValidated(draft,name,"CREATE JOB "+name,"test");
             var version=store.version(validated.versionId());
-            store.activate(version,doris.create(name,version.ddl()),List.of(),"");
+            store.activate(version,doris.create(name,version.ddl(),target),List.of(),"");
             Backfill definition=new Backfill(validated.jobId(),1,"PROD","DAILY","SINGLE_DAY",day,day,"SELECT ${dt}",1);
             previews.add(new BackfillPreview(UUID.randomUUID().toString(),definition,target,List.of(new BackfillStep(day.toString(),"p1","label_"+i,"INSERT ...","QUEUED",1,null,null,null,null))));
         }

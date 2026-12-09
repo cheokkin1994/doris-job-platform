@@ -57,10 +57,10 @@ class PublishedVersionNumberTest {
         Draft create=new Draft(null,0,"first version after failure","dws_test.daily_summary",source.dateColumn(),"TEMPLATE",source.computeSql(),"",
             new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null);
         var failedDraft=service.validate(create,"test");
-        doThrow(new JdbcDorisGateway.RemoteError(new SQLException("permission denied","42000",1105))).when(doris).create(anyString(),anyString());
+        doThrow(new JdbcDorisGateway.RemoteError(new SQLException("permission denied","42000",1105))).when(doris).create(anyString(),anyString(),anyString());
         done(service.publish(request(failedDraft),"test"),"FAILED");
         assertThat(store.version(failedDraft.versionId()).number()).isZero();assertThat(store.job(failedDraft.jobId()).version()).isZero();
-        doCallRealMethod().when(doris).create(anyString(),anyString());
+        doCallRealMethod().when(doris).create(anyString(),anyString(),anyString());
         Draft retry=new Draft(failedDraft.jobId(),0,create.name(),create.target(),create.dateColumn(),create.mode(),create.computeSql(),"",create.schedule(),List.of(),"",null);
         var next=service.validate(retry,"test");var success=done(service.publish(request(next),"test"),"SUCCEEDED");
         assertThat(success.version()).isEqualTo(1);assertThat(store.version(next.versionId()).number()).isEqualTo(1);

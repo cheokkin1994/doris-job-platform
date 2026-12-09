@@ -170,7 +170,7 @@ public class JobRetryService {
         }
         // A stop acknowledges all later attempts; this attempt has already been committed in flight.
         try{
-            var created=doris.create(attempt.name(),attempt.ddl());
+            var created=doris.create(attempt.name(),attempt.ddl(),op.target());
             synchronized(stateLock){Operation current=store.operation(id);List<JobRetryAttempt> all=attempts(current);JobRetryAttempt a=all.getLast();
                 all.set(all.size()-1,new JobRetryAttempt(a.number(),a.name(),created.id(),a.ddl(),a.status(),a.error(),a.createdAt(),a.finishedAt(),a.nativeFields()));
                 current.payload().put("attempts",all);store.updateOperation(id,"RUNNING",null,current.payload());}

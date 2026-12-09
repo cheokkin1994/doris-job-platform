@@ -49,12 +49,12 @@ class ManualRunTest {
             .content(mapper.writeValueAsBytes(new ManualRunSubmit(preview.token(),false,UUID.randomUUID().toString())))).andExpect(status().isBadRequest());
         mvc.perform(post("/api/jobs/"+job.id()+"/run-preview")).andExpect(status().isForbidden());
         assertThatThrownBy(()->manual.submit(job.id(),request(preview),"another-user")).hasMessageContaining("预览无效");
-        verify(doris,never()).write(anyString());verify(doris,never()).action(any(),anyString());verify(doris,never()).create(anyString(),anyString());
+        verify(doris,never()).write(anyString());verify(doris,never()).action(any(),anyString());verify(doris,never()).create(anyString(),anyString(),anyString());
     }
     @Test void confirmedRunWritesExactPreviewSqlAndKeepsVersionAndOriginalJob() {
         Job before=job();var preview=manual.preview(before.id(),"test");clearInvocations(doris);
         var op=manual.submit(before.id(),request(preview),"test");finished(op.id(),"SUCCEEDED");
-        verify(doris,times(1)).write(preview.sql());verify(doris,never()).create(anyString(),anyString());
+        verify(doris,times(1)).write(preview.sql());verify(doris,never()).create(anyString(),anyString(),anyString());
         verify(doris).action(argThat(j->j.id().equals(before.nativeId())),eq("PAUSE"));verify(doris).action(argThat(j->j.id().equals(before.nativeId())),eq("RESUME"));
         Job after=store.job(before.id());assertThat(after.version()).isEqualTo(before.version());assertThat(after.nativeId()).isEqualTo(before.nativeId());assertThat(after.versions()).hasSize(before.versions().size());
         assertThat(store.operation(op.id()).type()).isEqualTo("MANUAL_RUN");assertThat(store.operation(op.id()).payload().get("sql")).isEqualTo(preview.sql());
@@ -82,7 +82,7 @@ class ManualRunTest {
     @Test void versionChangedSincePreviewRejectsSubmission() {
         Job before=job();var preview=manual.preview(before.id(),"test");var d=before.versions().getFirst().definition();
         var validation=platform.validate(new Draft(before.id(),before.version(),before.name(),d.target(),d.dateColumn(),d.mode(),d.computeSql(),d.nativeSql(),new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null),"test");
-        var version=store.version(validation.versionId());store.activate(version,doris.create(version.nativeName(),version.ddl()),List.of(),"");clearInvocations(doris);
+        var version=store.version(validation.versionId());store.activate(version,doris.create(version.nativeName(),version.ddl(),version.definition().target()),List.of(),"");clearInvocations(doris);
         assertThatThrownBy(()->manual.submit(before.id(),request(preview),"test")).hasMessageContaining("生效版本已变化");verify(doris,never()).write(anyString());
     }
     @Test void lostWriteAcknowledgementIsQueriedWithoutResendingAndScheduleResumesOnlyAfterResult() {
@@ -99,7 +99,7 @@ class ManualRunTest {
         Job before=job();var d=before.versions().getFirst().definition();
         String raw="CREATE JOB full_sql ON SCHEDULE EVERY 1 DAY DO INSERT INTO dws.daily_summary (biz_date,business_code,event_count,amount) "+d.computeSql();
         var validated=platform.validate(new Draft(before.id(),before.version(),before.name(),d.target(),d.dateColumn(),"FULL_SQL","",raw,d.schedule(),List.of(),"",null),"test");
-        var version=store.version(validated.versionId());store.activate(version,doris.create(version.nativeName(),version.ddl()),List.of(),"");
+        var version=store.version(validated.versionId());store.activate(version,doris.create(version.nativeName(),version.ddl(),version.definition().target()),List.of(),"");
         var preview=manual.preview(before.id(),"test");assertThat(preview.sql()).contains(" (biz_date,business_code,event_count,amount)");
         finished(manual.submit(before.id(),request(preview),"test").id(),"SUCCEEDED");verify(doris).write(preview.sql());
     }

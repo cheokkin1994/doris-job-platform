@@ -39,7 +39,7 @@ public interface DorisGateway {
     List<NativeJob> jobs();
     default List<NativeJob> jobsForIds(List<String> ids){return jobs().stream().filter(j->ids.contains(j.id())).toList();}
     /** 创建 Doris Job 并读取远端结果以确认其 ID 和名称。 */
-    NativeJob create(String name, String ddl);
+    NativeJob create(String name, String ddl, String target);
     /** 核对远端身份后执行调度管理，并再次查询确认暂停、恢复或删除结果。 */
     void action(NativeJob job, String action);
     /** 读取指定 Doris Job 的 Task，统一时间格式后返回。 */

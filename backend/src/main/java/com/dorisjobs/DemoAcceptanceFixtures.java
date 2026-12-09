@@ -34,7 +34,7 @@ public class DemoAcceptanceFixtures {
             String nativeName="demo_acceptance_"+UUID.randomUUID().toString().replace("-","");
             Validation validation=store.saveValidated(draft,nativeName,policy.ddl(draft,nativeName),"demo-fixture");
             Version version=store.version(validation.versionId());
-            store.activate(version,doris.create(nativeName,version.ddl()),List.of(tag),draft.publishNote());
+            store.activate(version,doris.create(nativeName,version.ddl(),version.definition().target()),List.of(tag),draft.publishNote());
         }
         seeded=true;
     }

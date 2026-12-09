@@ -23,7 +23,7 @@ class TestTableBackfillTest {
     Job job(){
         Job original=store.jobs().getFirst();Draft d=original.versions().getFirst().definition();
         var validation=platform.validate(new Draft(null,0,"test clone","dws_test.daily_summary",d.dateColumn(),"TEMPLATE",d.computeSql(),"",new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null),"test");
-        Version v=store.version(validation.versionId());store.activate(v,doris.create(v.nativeName(),v.ddl()),List.of(),"");return store.job(validation.jobId());
+        Version v=store.version(validation.versionId());store.activate(v,doris.create(v.nativeName(),v.ddl(),v.definition().target()),List.of(),"");return store.job(validation.jobId());
     }
     Backfill definition(Job job){LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1);return new Backfill(job.id(),job.version(),"TEST","DAILY","SINGLE_DAY",day,day,batch.template(job.id(),job.version()).get("sql"),1);}
     @Test void missingTestTableIsOnlyCreatedAfterConfirmationAndCanBeReused(){

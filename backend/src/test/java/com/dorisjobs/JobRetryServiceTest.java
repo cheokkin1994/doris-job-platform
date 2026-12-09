@@ -71,13 +71,13 @@ class JobRetryServiceTest {
     @Test void defaultsAreThreeRetriesOneMinuteApartAndSuccessIsDeduplicated(){
         assertThat(configuredPolicy.maxAttempts()).isEqualTo(3);assertThat(configuredPolicy.delaySeconds()).isEqualTo(60);
         assertThat(configuredPolicy.pollIntervalSeconds()).isEqualTo(1800);
-        discover();clock.advance(59);retries.scan();verify(doris,never()).create(startsWith("platform_retry_"),anyString());
+        discover();clock.advance(59);retries.scan();verify(doris,never()).create(startsWith("platform_retry_"),anyString(),anyString());
         clock.advance(1);retries.scan();assertThat(operation().status()).isEqualTo("RUNNING");
         assertThat(attempts()).hasSize(1);assertThat(attempts().getFirst().ddl()).contains("ON SCHEDULE AT CURRENT_TIMESTAMP DO INSERT INTO `dws`.`daily_summary`");
         assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("PAUSED");
         result("SUCCESS");retries.scan();assertThat(operation().status()).isEqualTo("SUCCEEDED");
         retries.scan();clock.advance(600);retries.scan();
-        verify(doris,times(1)).create(startsWith("platform_retry_"),anyString());
+        verify(doris,times(1)).create(startsWith("platform_retry_"),anyString(),anyString());
         assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("RUNNING");
     }
     @Test void failedRetryWaitsAnotherMinuteAndStopsAtThreeAttempts(){
@@ -87,22 +87,22 @@ class JobRetryServiceTest {
             result("FAILED");retries.scan();assertThat(operation().status()).isEqualTo(i==3?"FAILED":"QUEUED");
             clock.advance(59);retries.scan();assertThat(attempts()).hasSize(i);clock.advance(-59);
         }
-        clock.advance(3600);retries.scan();verify(doris,times(3)).create(startsWith("platform_retry_"),anyString());
+        clock.advance(3600);retries.scan();verify(doris,times(3)).create(startsWith("platform_retry_"),anyString(),anyString());
         assertThat(attempts().stream().map(JobRetryAttempt::status)).containsExactly("FAILED","FAILED","FAILED");
         assertThat(new HashSet<>(attempts().stream().map(JobRetryAttempt::name).toList())).hasSize(3);
     }
     @Test void stoppingDuringDelayPreventsAutomaticRetry(){
         discover();retries.stop(operation().id());clock.advance(600);retries.scan();
-        assertThat(operation().status()).isEqualTo("STOPPED");verify(doris,never()).create(startsWith("platform_retry_"),anyString());
+        assertThat(operation().status()).isEqualTo("STOPPED");verify(doris,never()).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void stoppingInflightAttemptDoesNotResubmitAfterItFails(){
         discover();clock.advance(60);retries.scan();retries.stop(operation().id());
         assertThat(operation().status()).isEqualTo("RUNNING");result("FAILED");retries.scan();
         assertThat(operation().status()).isEqualTo("STOPPED");clock.advance(600);retries.scan();
-        verify(doris,times(1)).create(startsWith("platform_retry_"),anyString());
+        verify(doris,times(1)).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void unknownSubmissionOutcomeIsOnlyReconciledAfterRestart(){
-        doThrow(new IllegalStateException("connection interrupted")).when(doris).create(startsWith("platform_retry_"),anyString());
+        doThrow(new IllegalStateException("connection interrupted")).when(doris).create(startsWith("platform_retry_"),anyString(),anyString());
         discover();clock.advance(60);retries.scan();String id=operation().id();
         assertThat(operation().status()).isEqualTo("RUNNING");
         store.recoverInterrupted();assertThat(store.operation(id).status()).isEqualTo("RUNNING");
@@ -110,19 +110,19 @@ class JobRetryServiceTest {
         clock.advance(600);retries.scan();retries.scan();
         assertThat(operation().status()).isEqualTo("RUNNING");
         assertThat(operation().payload().get("refreshError").toString()).contains("不重复下发");
-        verify(doris,times(1)).create(startsWith("platform_retry_"),anyString());
+        verify(doris,times(1)).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void lostCreateAcknowledgementFindsSameNamedJobWithoutCreatingAnother(){
-        doAnswer(call->{call.callRealMethod();throw new IllegalStateException("lost ack");}).when(doris).create(startsWith("platform_retry_"),anyString());
+        doAnswer(call->{call.callRealMethod();throw new IllegalStateException("lost ack");}).when(doris).create(startsWith("platform_retry_"),anyString(),anyString());
         discover();clock.advance(60);retries.scan();String name=attempts().getFirst().name();
         var actual=doris.jobs().stream().filter(j->j.name().equals(name)).findFirst().orElseThrow();
         taskRows.put(actual.id(),List.of(task(actual.id(),"200","SUCCESS")));
         clock.advance(300);retries.scan();assertThat(operation().status()).isEqualTo("SUCCEEDED");
-        assertThat(attempts().getFirst().nativeId()).isEqualTo(actual.id());verify(doris,times(1)).create(startsWith("platform_retry_"),anyString());
+        assertThat(attempts().getFirst().nativeId()).isEqualTo(actual.id());verify(doris,times(1)).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void newerNormalExecutionPreventsStaleRetry(){
         discover();taskRows.put(source.id(),List.of(task(source.id(),"100","FAILED"),task(source.id(),"101","SUCCESS")));
-        clock.advance(60);retries.scan();assertThat(operation().status()).isEqualTo("STOPPED");verify(doris,never()).create(startsWith("platform_retry_"),anyString());
+        clock.advance(60);retries.scan();assertThat(operation().status()).isEqualTo("STOPPED");verify(doris,never()).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void externallyPausedJobIsNotResumedOrRetried(){
         doris.action(source,"PAUSE");retries.scan();clock.advance(60);retries.scan();
@@ -134,19 +134,19 @@ class JobRetryServiceTest {
         store.updateOperation(blocked.id(),"FAILED","manual failure",blocked.payload());
         taskRows.put(source.id(),List.of(task(source.id(),"100","SUCCESS")));
         retries.scan();assertThat(store.operation(blocked.id()).status()).isEqualTo("FAILED");
-        verify(doris,never()).writeBatch(anyList());verify(doris,never()).create(startsWith("platform_retry_"),anyString());
+        verify(doris,never()).writeBatch(anyList());verify(doris,never()).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void utcTaskTimestampCanRetryWithinShanghaiBusinessDay(){
         Map<String,Object> row=new LinkedHashMap<>(task(source.id(),"100","FAILED"));row.put("CreateTime",clock.instant().toString());
         taskRows.put(source.id(),List.of(row));
         doReturn(List.of(row)).when(doris).tasksForDay(eq(source.id()),any(LocalDate.class));
         discover();clock.advance(60);retries.scan();
-        assertThat(operation().status()).isEqualTo("RUNNING");verify(doris,times(1)).create(startsWith("platform_retry_"),anyString());
+        assertThat(operation().status()).isEqualTo("RUNNING");verify(doris,times(1)).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void relativeDateSqlIsNotReplayedAcrossBusinessDays(){
         discover();clock.advance(86400);retries.scan();
         assertThat(operation().status()).isEqualTo("STOPPED");assertThat(operation().error()).contains("跨业务日");
-        verify(doris,never()).create(startsWith("platform_retry_"),anyString());
+        verify(doris,never()).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void cancelledTasksAndDisabledPolicyDoNotTriggerRetries(){
         taskRows.put(source.id(),List.of(task(source.id(),"100","CANCELED")));retries.scan();
@@ -160,7 +160,7 @@ class JobRetryServiceTest {
         Draft draft=new Draft(job.id(),job.version(),job.name(),old.target(),old.dateColumn(),"TEMPLATE",old.computeSql(),"",
                 new Schedule("AT",null,null,LocalDateTime.now(ZoneId.of("Asia/Shanghai")).plusHours(1).toString(),null,null),List.of(),"one-time test",null);
         var validated=platformService.validate(draft,"test");Version version=store.version(validated.versionId());
-        var created=doris.create(version.nativeName(),version.ddl());store.activate(version,created,List.of(),"one-time test");
+        var created=doris.create(version.nativeName(),version.ddl(),version.definition().target());store.activate(version,created,List.of(),"one-time test");
         source=new DorisGateway.NativeJob(created.id(),created.name(),"FINISHED",created.sql());
         doReturn(List.of(source)).when(doris).jobs();taskRows.clear();taskRows.put(source.id(),List.of(task(source.id(),"100","FAILED")));
         discover();clock.advance(60);retries.scan();result("SUCCESS");retries.scan();
@@ -169,7 +169,7 @@ class JobRetryServiceTest {
     @Test void stopDoesNotWaitForInflightCreateAndPreventsNextAttempt()throws Exception{
         CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         doAnswer(call->{entered.countDown();if(!release.await(5,TimeUnit.SECONDS))throw new AssertionError("create not released");return call.callRealMethod();})
-                .when(doris).create(startsWith("platform_retry_"),anyString());
+                .when(doris).create(startsWith("platform_retry_"),anyString(),anyString());
         discover();clock.advance(60);
         try(ExecutorService executor=Executors.newSingleThreadExecutor()){
             Future<?> scan=executor.submit(retries::scan);
@@ -178,7 +178,7 @@ class JobRetryServiceTest {
             scan.get(5,TimeUnit.SECONDS);
         }
         result("FAILED");retries.scan();clock.advance(600);retries.scan();
-        assertThat(operation().status()).isEqualTo("STOPPED");verify(doris,times(1)).create(startsWith("platform_retry_"),anyString());
+        assertThat(operation().status()).isEqualTo("STOPPED");verify(doris,times(1)).create(startsWith("platform_retry_"),anyString(),anyString());
     }
     @Test void discoveryUsesShanghaiDateAndSkipsPreviousDayTasks(){
         clock.now=Instant.parse("2026-11-26T16:30:00Z"); // November 27 in Shanghai.
@@ -202,22 +202,22 @@ class JobRetryServiceTest {
 
     @Test void definiteCreateFailureRetriesWithDelayThenRestoresSchedule() {
         discover();
-        doThrow(new JdbcDorisGateway.RemoteError(new java.sql.SQLException("CREATE denied", "42000",1142))).when(doris).create(anyString(),anyString());
+        doThrow(new JdbcDorisGateway.RemoteError(new java.sql.SQLException("CREATE denied", "42000",1142))).when(doris).create(anyString(),anyString(),anyString());
         for(int i=1;i<=3;i++){
-            clock.advance(59);retries.refresh(operation().id());verify(doris,times(i-1)).create(anyString(),anyString());
+            clock.advance(59);retries.refresh(operation().id());verify(doris,times(i-1)).create(anyString(),anyString(),anyString());
             clock.advance(1);retries.refresh(operation().id());
             assertThat(attempts()).hasSize(i);assertThat(attempts().getLast().status()).isEqualTo("FAILED");
             assertThat(operation().status()).isEqualTo(i<3?"QUEUED":"FAILED");
         }
         assertThat(doris.jobs().stream().filter(j->j.id().equals(source.id())).findFirst().orElseThrow().status()).isEqualTo("RUNNING");
-        clock.advance(600);retries.refresh(operation().id());verify(doris,times(3)).create(anyString(),anyString());
+        clock.advance(600);retries.refresh(operation().id());verify(doris,times(3)).create(anyString(),anyString(),anyString());
     }
     @Test void uncertainCreateFailureIsOnlyLookedUpAndNeverResubmitted() {
         discover();
-        doThrow(new JdbcDorisGateway.RemoteError(new java.sql.SQLTimeoutException("Timed out", "HYT00"))).when(doris).create(anyString(),anyString());
+        doThrow(new JdbcDorisGateway.RemoteError(new java.sql.SQLTimeoutException("Timed out", "HYT00"))).when(doris).create(anyString(),anyString(),anyString());
         clock.advance(60);retries.refresh(operation().id());
         for(int i=0;i<3;i++){clock.advance(300);retries.refresh(operation().id());}
         assertThat(operation().status()).isEqualTo("RUNNING");assertThat(attempts()).hasSize(1);
-        verify(doris,times(1)).create(anyString(),anyString());
+        verify(doris,times(1)).create(anyString(),anyString(),anyString());
     }
 }

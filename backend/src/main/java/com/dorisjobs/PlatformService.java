@@ -39,7 +39,7 @@ public class PlatformService {
             Tag tag=store.saveTag(null,"日汇总",true);
             Draft draft=new Draft(null,0,"每日汇总任务","dws.daily_summary","biz_date","TEMPLATE",SAMPLE_SQL,"",new Schedule("EVERY",1,"DAY",null,null,null),List.of(tag.id()),"本地演示初始版本",null);
             Validation v=validate(draft,"demo");Version version=store.version(v.versionId());
-            var nativeJob=doris.create(version.nativeName(),version.ddl());
+            var nativeJob=doris.create(version.nativeName(),version.ddl(),version.definition().target());
             version=store.activate(version,nativeJob,List.of(tag),draft.publishNote());
             Map<String,Object> payload=base(store.jobSummary(v.jobId()),version.number());payload.put("ddl",version.ddl());payload.put("publishNote",draft.publishNote());payload.put("example",true);
             Operation op=store.begin("seed-publish-001","demo","PUBLISH",payload);store.updateOperation(op.id(),"SUCCEEDED",null,payload);
@@ -120,7 +120,7 @@ public class PlatformService {
                     record.payload().remove("publishPausedJob");store.updateOperation(record.id(),"RUNNING",null,record.payload());
                 }
                 store.step(record.id(),"CREATE_NEW",version.ddl(),"RUNNING",null);
-                var created=doris.create(version.nativeName(),version.ddl());record.payload().put("nativeId",created.id());
+                var created=doris.create(version.nativeName(),version.ddl(),d.target());record.payload().put("nativeId",created.id());
                 Version published=store.activate(version,created,tags,request.publishNote());record.payload().put("version",published.number());store.updateOperation(record.id(),"SUCCEEDED",null,record.payload());store.step(record.id(),"ACTIVATED",null,"SUCCEEDED",null);
             }catch(Exception e){
                 if(!dropped&&record.payload().containsKey("publishPausedJob")){

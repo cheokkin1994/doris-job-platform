@@ -69,7 +69,7 @@ public class DemoDorisGateway implements DorisGateway {
     /** 读取内存中登记的模拟 Job。 */
     @Override public List<NativeJob> jobs(){return List.copyOf(jobs.values());}
     /** 把模拟 Job 保存到内存，不在 Doris 建立真实调度。 */
-    @Override public NativeJob create(String name,String sql){require(jobs.values().stream().noneMatch(j->j.name().equals(name)),"Job 名称已存在");NativeJob j=new NativeJob(""+ids.incrementAndGet(),name,"RUNNING",sql);jobs.put(j.id(),j);return j;}
+    @Override public NativeJob create(String name,String sql,String target){require(jobs.values().stream().noneMatch(j->j.name().equals(name)),"Job 名称已存在");NativeJob j=new NativeJob(""+ids.incrementAndGet(),name,"RUNNING",sql);jobs.put(j.id(),j);return j;}
     /** 更新或删除内存中的模拟调度，拒绝不存在的 Job。 */
     @Override public void action(NativeJob job,String action){require(jobs.containsKey(job.id()),"Job 不存在");if("DROP".equals(action))jobs.remove(job.id());else jobs.put(job.id(),new NativeJob(job.id(),job.name(),"PAUSE".equals(action)?"PAUSED":"RUNNING",job.sql()));}
     /** 返回演示模式的原生 Task 列表；此实现不生成真实 Doris Task。 */

@@ -24,7 +24,7 @@ class DailyOverviewTest {
     Job second(){
         Draft source=store.jobs().getFirst().versions().getFirst().definition();
         var validation=platform.validate(new Draft(null,0,"second","dws_test.daily_summary",source.dateColumn(),"TEMPLATE",source.computeSql(),"",new Schedule("EVERY",1,"DAY",null,null,null),List.of(),"",null),"test");
-        var v=store.version(validation.versionId());store.activate(v,doris.create(v.nativeName(),v.ddl()),List.of(),"");return store.job(validation.jobId());
+        var v=store.version(validation.versionId());store.activate(v,doris.create(v.nativeName(),v.ddl(),v.definition().target()),List.of(),"");return store.job(validation.jobId());
     }
     @SuppressWarnings("unchecked") Map<String,Object> totals(Map<String,Object> snapshot){return (Map<String,Object>)snapshot.get("totals");}
     @Test void jobSuccessAndActualTableDataAreIndependentAndProductionBackfillCounts(){

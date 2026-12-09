@@ -143,8 +143,20 @@ public class JdbcDorisGateway implements DorisGateway {
     }
     @Override public List<NativeJob> jobs(){return rows("SELECT * FROM JOBS(\"type\"=\"insert\")",false).stream().map(r->new NativeJob(field(r,"Id"),field(r,"Name"),field(r,"Status"),field(r,"ExecuteSql"))).toList();}
     /** 创建 Doris Job 并读取远端结果以确认其 ID 和名称。 */
-    @Override public NativeJob create(String name,String ddl){
-        write(ddl);
+    @Override public NativeJob create(String name,String ddl,String target){
+        try(Connection c=connect(false);Statement s=c.createStatement()){
+            s.setQueryTimeout(config.queryTimeoutSeconds());
+            // Doris registers the job in the session's current database, even for a qualified INSERT target.
+            String database;
+            try(ResultSet rs=s.executeQuery("SELECT DATABASE()")){
+                database=rs.next()?rs.getString(1):null;
+            }
+            if(blank(database)){
+                String qualifiedTarget=policy.table(target);
+                s.execute("USE "+qualifiedTarget.substring(0,qualifiedTarget.indexOf('.')));
+            }
+            s.execute(ddl);
+        }catch(SQLException e){throw new RemoteError(e);}
         return jobs().stream().filter(j->j.name().equals(name)).findFirst().orElseThrow(()->new IllegalStateException("创建命令已发送，但尚未查到 Job，需确认结果"));
     }
     /** 核对远端身份后执行调度管理，并再次查询确认暂停、恢复或删除结果。 */

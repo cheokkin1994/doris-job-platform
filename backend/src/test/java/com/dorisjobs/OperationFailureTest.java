@@ -103,13 +103,13 @@ class OperationFailureTest {
         assertThat(store.version(candidate.version().id()).publishedAt()).isNull();
         assertThat(doris.jobs()).contains(source);
         verify(doris, never()).action(any(), eq("DROP"));
-        verify(doris, never()).create(anyString(), anyString());
+        verify(doris, never()).create(anyString(), anyString(), anyString());
     }
 
     @Test void failedCreateAfterDroppingOldJobStaysPendingAndBlocksConflictingPublication() {
         Candidate candidate = candidate();
         doThrow(new JdbcDorisGateway.RemoteError(new SQLException("Invalid CREATE JOB", "42000", 1105)))
-            .when(doris).create(eq(candidate.version().nativeName()), anyString());
+            .when(doris).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
 
         Operation op = service.publish(candidate.request(), ACTOR);
         Operation pending = finished(op.id(), "PENDING_CONFIRMATION");
@@ -123,13 +123,13 @@ class OperationFailureTest {
             .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("未完成操作");
         assertThat(service.reconcile(op.id()).status()).isEqualTo("PENDING_CONFIRMATION");
         verify(doris, times(1)).action(any(), eq("DROP"));
-        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString());
+        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
     }
 
     @Test void lostCreateAcknowledgementIsReconciledWithoutCreatingAnotherJob() {
         Candidate candidate = candidate();
         doAnswer(call -> { call.callRealMethod(); throw disconnected(); })
-            .when(doris).create(eq(candidate.version().nativeName()), anyString());
+            .when(doris).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
 
         Operation op = service.publish(candidate.request(), ACTOR);
         finished(op.id(), "PENDING_CONFIRMATION");
@@ -143,20 +143,20 @@ class OperationFailureTest {
         assertThat(store.version(candidate.version().id()).number()).isEqualTo(job.version()+1);
         assertThat(store.version(candidate.version().id()).publishedAt()).isNotNull();
         assertThat(service.publish(candidate.request(), ACTOR).id()).isEqualTo(op.id());
-        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString());
+        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
         verify(doris, times(1)).action(any(), eq("DROP"));
     }
 
     @Test void pendingPublicationIsNotResentDuringStartupRecovery() {
         Candidate candidate = candidate();
-        doThrow(disconnected()).when(doris).create(eq(candidate.version().nativeName()), anyString());
+        doThrow(disconnected()).when(doris).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
         Operation op = service.publish(candidate.request(), ACTOR);
         finished(op.id(), "PENDING_CONFIRMATION");
 
         service.ready();
         assertThat(service.reconcile(op.id()).status()).isEqualTo("PENDING_CONFIRMATION");
         assertThat(store.job(job.id()).version()).isEqualTo(job.version());
-        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString());
+        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
     }
 
     @Test void concurrentDuplicatePublicationSharesOneOperationWhileCreateIsInFlight() throws Exception {
@@ -167,7 +167,7 @@ class OperationFailureTest {
             entered.countDown();
             if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("CREATE was not released");
             return call.callRealMethod();
-        }).when(doris).create(eq(candidate.version().nativeName()), anyString());
+        }).when(doris).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
 
         Operation op = service.publish(candidate.request(), ACTOR);
         try {
@@ -184,7 +184,7 @@ class OperationFailureTest {
             release.countDown();
         }
         finished(op.id(), "SUCCEEDED");
-        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString());
+        verify(doris, times(1)).create(eq(candidate.version().nativeName()), anyString(), eq(candidate.version().definition().target()));
         verify(doris, times(1)).action(any(), eq("DROP"));
     }
 
@@ -205,7 +205,7 @@ class OperationFailureTest {
         Action request = new Action("DELETE", job.name(), UUID.randomUUID().toString());
         Operation op = service.action(job.id(), request, ACTOR);
         finished(op.id(), "PENDING_CONFIRMATION");
-        DorisGateway.NativeJob replacement = doris.create(source.name(), source.sql());
+        DorisGateway.NativeJob replacement = doris.create(source.name(), source.sql(), job.target());
         assertThat(replacement.id()).isNotEqualTo(source.id());
 
         assertThat(service.reconcile(op.id()).status()).isEqualTo("SUCCEEDED");

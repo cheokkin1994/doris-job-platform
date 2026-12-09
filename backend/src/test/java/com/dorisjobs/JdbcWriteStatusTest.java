@@ -28,6 +28,34 @@ class JdbcWriteStatusTest {
         gateway=new JdbcDorisGateway(new PlatformConfig("prod",30,1000,366,doris,new PlatformConfig.Auth("developer","test-password")),new SqlPolicy());
     }
     @AfterEach void cleanup()throws Exception{DriverManager.deregisterDriver(driver);}
+    @Test void createSelectsTargetDatabaseOnTheSameSessionWhenDorisHasNone()throws Exception{
+        String ddl="CREATE JOB example ON SCHEDULE EVERY 1 DAY DO INSERT INTO `reporting`.`daily_summary` SELECT 1";
+        ResultSet currentDatabase=mock(ResultSet.class);
+        when(currentDatabase.next()).thenReturn(true);
+        when(currentDatabase.getString(1)).thenReturn("");
+        when(statement.executeQuery("SELECT DATABASE()")).thenReturn(currentDatabase);
+        when(statement.executeQuery("SELECT * FROM JOBS(\"type\"=\"insert\")"))
+            .thenReturn(tableRows(new String[]{"Id","Name","Status"},List.of(List.of("12","example","RUNNING"))));
+
+        assertThat(gateway.create("example",ddl,"reporting.daily_summary").id()).isEqualTo("12");
+        var order=inOrder(connection,statement);
+        order.verify(statement).executeQuery("SELECT DATABASE()");
+        order.verify(statement).execute("USE `reporting`");
+        order.verify(statement).execute(ddl);
+        order.verify(connection).close();
+        order.verify(statement).executeQuery("SELECT * FROM JOBS(\"type\"=\"insert\")");
+        verify(driver,times(2)).connect(eq(url),argThat(p->"writer".equals(p.getProperty("user"))));
+    }
+    @Test void createPreservesTheDatabaseSelectedByTheJdbcConnection()throws Exception{
+        String ddl="CREATE JOB example ON SCHEDULE EVERY 1 DAY DO INSERT INTO `dws`.`daily_summary` SELECT 1";
+        when(statement.executeQuery("SELECT DATABASE()"))
+            .thenReturn(tableRows(new String[]{"DATABASE()"},List.of(List.of("analytics"))));
+        when(statement.executeQuery("SELECT * FROM JOBS(\"type\"=\"insert\")"))
+            .thenReturn(tableRows(new String[]{"Id","Name","Status"},List.of(List.of("12","example","RUNNING"))));
+
+        assertThat(gateway.create("example",ddl,"dws.daily_summary").id()).isEqualTo("12");
+        verify(statement,never()).execute(startsWith("USE "));
+    }
     @Test void databaseBrowserUsesReadAccountAndIncludesDatabasesWithoutTables() throws Exception {
         CachedRowSet rows=RowSetProvider.newFactory().createCachedRowSet();
         RowSetMetaDataImpl meta=new RowSetMetaDataImpl();meta.setColumnCount(1);
