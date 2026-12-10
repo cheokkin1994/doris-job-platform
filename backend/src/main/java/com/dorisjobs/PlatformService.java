@@ -212,8 +212,16 @@ public class PlatformService {
         enqueue(op,record->{var nativeJob=nativeJob(job);store.saveTasks(job,doris.tasks(nativeJob.id()));
             boolean already="PAUSE".equals(request.action())&&"PAUSED".equals(nativeJob.status())||"RESUME".equals(request.action())&&"RUNNING".equals(nativeJob.status());
             if(!already)doris.action(nativeJob,"DELETE".equals(request.action())?"DROP":request.action());
-            if("DELETE".equals(request.action()))store.retire(job.id());store.updateOperation(record.id(),"SUCCEEDED",null,record.payload());
+            completeManagementAction(record,nativeJob.id());
         });return store.operation(op.id());
+    }
+    private void completeManagementAction(Operation op,String nativeId){
+        store.tx(()->{
+            if("DELETE".equals(op.type()))store.retire(op.jobId());
+            if("RESUME".equals(op.type()))store.invalidateJobRuntimeState(nativeId);
+            store.updateOperation(op.id(),"SUCCEEDED",null,op.payload());
+            return null;
+        });
     }
     /** 把已持久化请求加入后台队列，统一维护运行、失败及待确认状态。 */
     private void enqueue(Operation op,Consumer<Operation> action){
@@ -558,7 +566,7 @@ public class PlatformService {
         }else if(Set.of("PAUSE","RESUME","DELETE").contains(op.type())){
             String nativeId=Objects.toString(op.payload().get("nativeId"));var remote=doris.jobs();var nativeJob=remote.stream().filter(j->j.id().equals(nativeId)).findFirst();
             boolean done="DELETE".equals(op.type())?nativeJob.isEmpty():nativeJob.isPresent()&&("PAUSE".equals(op.type())?"PAUSED":"RUNNING").equals(nativeJob.get().status());
-            if(done){if("DELETE".equals(op.type()))store.retire(op.jobId());store.updateOperation(id,"SUCCEEDED",null,op.payload());}
+            if(done)completeManagementAction(op,nativeId);
         }else throw new IllegalArgumentException("该操作不支持远端核对，请使用回填记录中的重载");
         return store.operation(id);
     }

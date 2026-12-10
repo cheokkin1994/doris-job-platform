@@ -272,6 +272,7 @@ public class PlatformStore {
         db.update("DELETE FROM job_tag WHERE job_id=?",d.jobId());for(Tag tag:tags)db.update("INSERT INTO job_tag(job_id,tag_id) VALUES(?,?)",d.jobId(),tag.id());return version(version.id());
     });}
     /** 退役 Job 当前的 Doris 绑定，保留原绑定历史。 */
+    public void invalidateJobRuntimeState(String nativeId){db.update("DELETE FROM job_runtime_state WHERE native_id=?",nativeId);}
     public void retire(String jobId){tx(()->{for(Long target:db.query("SELECT target_id FROM doris_job_binding WHERE job_id=? AND retired_at IS NULL",(r,n)->r.getLong(1),jobId))db.update("DELETE FROM target_activation WHERE target_id=?",target);db.update("UPDATE doris_job_binding SET retired_at=CURRENT_TIMESTAMP WHERE job_id=? AND retired_at IS NULL",jobId);return null;});}
     static java.time.LocalDateTime taskTimestamp(String value){
         if(value==null||value.isBlank())return null;

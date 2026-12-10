@@ -23,6 +23,10 @@ const rf = reactive({ search: '', tag: '', status: '', start: recordDay+'T00:00'
 const releaseFilter = reactive({ search: '', tag: '', start: '', end: '', status: '' })
 const tagSearch = ref(''), newTag = ref(''), tagEdits = reactive({}), tagPick = ref('')
 const confirmDialog = ref(null)
+const jobActions = reactive({})
+const jobActionNames = { PAUSE: '暂停', RESUME: '恢复', DELETE: '删除' }
+const jobActionState = job => jobActions[job.id] || job.pendingAction
+const jobActionRunning = status => ['QUEUED', 'RUNNING'].includes(status)
 const runDialog = ref(null), manualPreview = ref(null), manualConfirmed = ref(false), manualRunError = ref(''), manualRequestKey = ref('')
 const refsPage=ref(1), refsTotal=ref(0), refsTag=ref('')
 const refsDialog = ref(null), tagRefs = ref([]), refSearch = ref(''), referenceName = ref('')
@@ -123,9 +127,13 @@ async function refresh(reload = false) {
     for(const [key,value] of Object.entries(f))params.set(key,value)
     result=await api('/browse/jobs?'+params)
     if(reload){await api('/browse/reload-jobs',{method:'POST',body:result.items.map(j=>String(j.id))});result=await api('/browse/jobs?'+params)}
-    const detail=result.items
     if(generation!==browseGeneration||disposed)return
-    jobs.value=detail
+    const lastPage=Math.max(1,Math.ceil(result.total/paging.size))
+    if(paging.page>lastPage){paging.page=lastPage;return refresh()}
+    jobs.value=result.items
+    for(const job of jobs.value){
+      if(!jobActions[job.id] && jobActionRunning(job.pendingAction?.status)) jobActions[job.id]=job.pendingAction
+    }
   } else if(view.value==='editor'&&draft.jobId) {
     const job=await api('/browse/job-config/'+draft.jobId);if(generation!==browseGeneration||disposed)return;const index=jobs.value.findIndex(j=>j.id===job.id);if(index<0)jobs.value.push(job);else jobs.value[index]=job
   } else if(view.value==='history'&&historyJob.value) {
@@ -226,6 +234,7 @@ async function submitManualRun() { await act(async () => {
 }) }
 /** 展示管理操作确认窗；删除须匹配完整名称，确认后才调用接口。 */
 async function jobAction(job, action) {
+  if (busy.value || jobActionState(job)) return
   const deleting = action === 'DELETE'
   const accepted = await confirmDialog.value.ask({
     title: deleting ? (job.version ? '删除 Job' : '删除草稿') : (action === 'PAUSE' ? '暂停调度' : '恢复调度'),
@@ -233,8 +242,39 @@ async function jobAction(job, action) {
     description: deleting ? (job.version ? '将删除 Doris 中的任务调度，业务表、数据、版本及历史记录均保留。' : '将删除尚未发布的平台草稿，历史配置保留，不调用 Doris。') : (action === 'PAUSE' ? '暂停可能中断正在执行的任务，请确认后继续。' : '恢复后将按原有时间安排执行任务。'),
     match: deleting ? job.name : null, danger: deleting, button: deleting ? '确认删除' : '确认'
   })
-  if (!accepted) return
-  await act(async () => { const op = await api(`/jobs/${job.id}/actions`, { method: 'POST', body: { action, confirmName: deleting ? job.name : null, requestKey: requestKey() } }); await refresh(); notice.value = !job.version && deleting ? '草稿已删除，可在操作记录查看。' : `操作请求 ${op.id} 已提交。` })
+  if (!accepted || jobActionState(job)) return
+  await act(async () => {
+    notice.value = ''
+    jobActions[job.id] = { type: action, status: 'SUBMITTING' }
+    try {
+      jobActions[job.id] = await api(`/jobs/${job.id}/actions`, { method: 'POST', body: { action, confirmName: deleting ? job.name : null, requestKey: requestKey() } })
+    } catch (e) {
+      delete jobActions[job.id]
+      throw e
+    }
+  })
+}
+async function pollJobActions() {
+  const entries = Object.entries(jobActions).filter(([, op]) => op.id)
+  const finished = []
+  await Promise.allSettled(entries.map(async ([jobId, op]) => {
+    if (jobActionRunning(op.status)) op = await api(`/browse/operation/${op.id}`)
+    if (!jobActionRunning(op.status)) {
+      jobActions[jobId] = op
+      finished.push([jobId, op])
+    }
+  }))
+  if (!finished.length || disposed) return
+  if (view.value === 'jobs' || view.value === 'audit') await refresh()
+  for (const [jobId, op] of finished) {
+    delete jobActions[jobId]
+    if (view.value !== 'jobs') continue
+    const name = op.name || jobs.value.find(job => job.id === jobId)?.name || `Job ${jobId}`
+    const action = jobActionNames[op.type]
+    if (op.status === 'SUCCEEDED') notice.value = `${name} 已${action}。`
+    else if (op.status === 'PENDING_CONFIRMATION') error.value = `${name} 的${action}结果待确认，请在操作记录中确认远端结果。${op.error || ''}`
+    else error.value = `${name} ${action}失败。${op.error || ''}`
+  }
 }
 /** 打开指定 Job 的版本历史。 */
 async function openHistory(job) { if(!job?.id)return;const detail=await api('/browse/job/'+job.id);const index=jobs.value.findIndex(j=>j.id===detail.id);if(index<0)jobs.value.push(detail);else jobs.value[index]=detail;historyJob.value=job.id;navigate('history') }
@@ -288,11 +328,17 @@ async function init() { loading.value = true; error.value = ''; try { session.va
 function startProgressPolling() {
   clearInterval(timer)
   timer = setInterval(async () => {
-    if (pollInProgress || (!operations.value.some(o => ['RUNNING', 'QUEUED'].includes(o.status)) && !tasks.value.some(t => ['RUNNING', 'PENDING', 'QUEUED'].includes(t.Status || t.status)))) return
+    if (pollInProgress) return
+    const recordPage = ['releases', 'runs', 'backfillRuns', 'audit'].includes(view.value)
+    const trackRecords = recordPage && (operations.value.some(o => ['RUNNING', 'QUEUED'].includes(o.status)) || tasks.value.some(t => ['RUNNING', 'PENDING', 'QUEUED'].includes(t.Status || t.status)))
+    if (!Object.keys(jobActions).length && !trackRecords) return
     pollInProgress = true
     try {
-      await Promise.all(operations.value.filter(o => ['RUNNING', 'QUEUED', 'PENDING_CONFIRMATION'].includes(o.status)).map(loadRecord))
-      await refresh()
+      await pollJobActions()
+      if (trackRecords) {
+        await Promise.all(operations.value.filter(o => ['RUNNING', 'QUEUED', 'PENDING_CONFIRMATION'].includes(o.status)).map(loadRecord))
+        await refresh()
+      }
     } catch (e) { error.value = e.message }
     finally { pollInProgress = false }
   }, view.value === 'backfillRuns' ? 10000 : 1500)
@@ -318,7 +364,7 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTi
           <section v-if="view === 'jobs'">
             <div class="hero"><div><h1>Job 管理</h1><p>管理任务、调度与版本</p></div><div class="actions"><button :disabled="busy" @click="act(() => refresh(true))">重载</button><button class="primary" @click="openEditor()">新增 Job</button></div></div>
             <div class="panel pad filters"><label>搜索 Job<input v-model="f.search" type="search" placeholder="名称、Doris ID 或目标表"></label><label>目标表<input v-model="f.target" placeholder="库名或表名"></label><label>标签<input v-model="f.tag" list="tag-options" placeholder="输入标签"></label><label>状态<select v-model="f.status"><option value="">未删除 Job</option><option value="ALL">全部（含已删除）</option><option v-for="status in ['DRAFT','RUNNING','PAUSED','FINISHED','MISSING','DELETED']" :key="status" :value="status">{{ statusText(status) }}</option></select></label><label>创建日期<input v-model="f.date" type="date"></label><label>排序<select v-model="f.order"><option value="desc">由新到旧</option><option value="asc">由旧到新</option></select></label></div>
-            <div class="stack"><article v-for="job in filteredJobs" :key="job.id" class="panel pad"><div class="section-head"><h2>{{ job.name }}</h2><span class="badge" :class="job.status === 'RUNNING' ? 'green' : 'neutral'">{{ statusText(job.status) }}</span></div><div class="tags"><span v-for="tag in job.tags" :key="tag.id" class="badge violet">{{ tag.name }}</span></div><p v-if="job.description" class="job-description">{{ job.description }}</p><dl class="facts"><div><dt>{{ job.status === 'DELETED' ? '任务状态' : job.version ? '生效版本' : '发布状态' }}</dt><dd>{{ job.status === 'DELETED' ? '已删除' : job.version ? 'v' + job.version : '未发布（草稿）' }}</dd></div><div><dt>调度</dt><dd>{{ scheduleText(currentVersion(job)?.definition.schedule) }}</dd></div><div><dt>目标表</dt><dd><code>{{ job.target }}</code></dd></div><div><dt>创建时间</dt><dd>{{ time(job.createdAt) }}</dd></div></dl><div class="actions"><button :disabled="job.status === 'DELETED'" @click="openEditor(job)">编辑</button><button :disabled="busy || !job.version || job.status === 'DELETED'" @click="previewManualRun(job)">立即执行</button><button :disabled="!job.version || job.status === 'DELETED'" @click="selectBackfill(job)">回填</button><button @click="openHistory(job)">版本历史</button><button @click="rf.job = job.id; navigate('runs')">运行记录</button><button v-if="job.status === 'RUNNING'" :disabled="busy" @click="jobAction(job, 'PAUSE')">暂停</button><button v-if="job.status === 'PAUSED'" :disabled="busy" @click="jobAction(job, 'RESUME')">恢复</button><button v-if="job.status !== 'DELETED'" class="danger" :disabled="busy" @click="jobAction(job, 'DELETE')">{{ job.version ? '删除' : '删除草稿' }}</button></div><details><summary>Doris 原生信息</summary><p>Name：{{ job.nativeName || '—' }} · ID：{{ job.nativeId || '—' }}</p><button v-if="!currentVersion(job)?.ddl" @click="api('/browse/job-config/'+job.id).then(j=>job.versions=j.versions)">加载原生 SQL</button><pre v-if="currentVersion(job)?.ddl">{{ currentVersion(job)?.ddl }}</pre></details></article><p v-if="!filteredJobs.length" class="panel empty">没有符合条件的 Job。</p></div>
+            <div class="stack"><article v-for="job in filteredJobs" :key="job.id" class="panel pad"><div class="section-head"><h2>{{ job.name }}</h2><span v-if="jobActionState(job)" class="badge status-running" role="status">{{ jobActionNames[jobActionState(job).type] }}{{ jobActionState(job).status === 'PENDING_CONFIRMATION' ? '待确认' : '处理中' }}</span><span v-else class="badge" :class="job.status === 'RUNNING' ? 'green' : 'neutral'">{{ statusText(job.status) }}</span></div><div class="tags"><span v-for="tag in job.tags" :key="tag.id" class="badge violet">{{ tag.name }}</span></div><p v-if="job.description" class="job-description">{{ job.description }}</p><dl class="facts"><div><dt>{{ job.status === 'DELETED' ? '任务状态' : job.version ? '生效版本' : '发布状态' }}</dt><dd>{{ job.status === 'DELETED' ? '已删除' : job.version ? 'v' + job.version : '未发布（草稿）' }}</dd></div><div><dt>调度</dt><dd>{{ scheduleText(currentVersion(job)?.definition.schedule) }}</dd></div><div><dt>目标表</dt><dd><code>{{ job.target }}</code></dd></div><div><dt>创建时间</dt><dd>{{ time(job.createdAt) }}</dd></div></dl><div class="actions"><button :disabled="!!jobActionState(job) || job.status === 'DELETED'" @click="openEditor(job)">编辑</button><button :disabled="busy || !!jobActionState(job) || !job.version || job.status === 'DELETED'" @click="previewManualRun(job)">立即执行</button><button :disabled="!!jobActionState(job) || !job.version || job.status === 'DELETED'" @click="selectBackfill(job)">回填</button><button @click="openHistory(job)">版本历史</button><button @click="rf.job = job.id; navigate('runs')">运行记录</button><button v-if="job.status === 'RUNNING'" :disabled="busy || !!jobActionState(job)" @click="jobAction(job, 'PAUSE')">暂停</button><button v-if="job.status === 'PAUSED'" :disabled="busy || !!jobActionState(job)" @click="jobAction(job, 'RESUME')">恢复</button><button v-if="job.status !== 'DELETED'" class="danger" :disabled="busy || !!jobActionState(job)" @click="jobAction(job, 'DELETE')">{{ job.version ? '删除' : '删除草稿' }}</button></div><details><summary>Doris 原生信息</summary><p>Name：{{ job.nativeName || '—' }} · ID：{{ job.nativeId || '—' }}</p><button v-if="!currentVersion(job)?.ddl" @click="api('/browse/job-config/'+job.id).then(j=>job.versions=j.versions)">加载原生 SQL</button><pre v-if="currentVersion(job)?.ddl">{{ currentVersion(job)?.ddl }}</pre></details></article><p v-if="!filteredJobs.length" class="panel empty">没有符合条件的 Job。</p></div>
           </section>
 
           <section v-if="view === 'editor'">

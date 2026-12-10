@@ -30,6 +30,27 @@ class BrowseControllerTest {
    var page=browse.records(1,20,"runs","","","FAILED","","2026-11-01T00:00","2026-11-30T23:59","");
    assertThat(page).containsKey("total");
  }
+ @Test void jobListShowsPendingManagementAndClearsCachedPauseAfterResume(){
+   var job=store.currentJobs().stream().filter(j->j.version()>0&&j.status().equals("RUNNING")).findFirst().orElseThrow();
+   var pending=store.begin(UUID.randomUUID().toString(),"test","PAUSE",new LinkedHashMap<>(Map.of("jobId",job.id(),"target",job.target())));
+   try{
+     assertThat(managementJobRow(job.id())).containsEntry("pendingAction",Map.of("id",pending.id(),"type","PAUSE","status","QUEUED"));
+   }finally{store.updateOperation(pending.id(),"FAILED",null,pending.payload());}
+
+   var pause=platform.action(job.id(),new Models.Action("PAUSE",null,UUID.randomUUID().toString()),"test");
+   org.awaitility.Awaitility.await().untilAsserted(()->assertThat(store.operation(pause.id()).status()).isEqualTo("SUCCEEDED"));
+   browse.reloadJobs(List.of(job.id()));
+   assertThat(managementJobRow(job.id())).containsEntry("status","PAUSED").containsEntry("pendingAction",null);
+
+   var resume=platform.action(job.id(),new Models.Action("RESUME",null,UUID.randomUUID().toString()),"test");
+   org.awaitility.Awaitility.await().untilAsserted(()->assertThat(store.operation(resume.id()).status()).isEqualTo("SUCCEEDED"));
+   assertThat(managementJobRow(job.id())).containsEntry("status","RUNNING").containsEntry("pendingAction",null);
+ }
+ private Map<String,Object> managementJobRow(String jobId){
+   var page=browse.jobs(1,20,jobId,"","","ALL","",false,"","desc");
+   var rows=(List<Map<String,Object>>)page.get("items");
+   return rows.stream().filter(row->jobId.equals(row.get("id"))).findFirst().orElseThrow();
+ }
  @Test void secondPageIsDisjointAndSqlSearchIncludesRowsBeyondFirstPage(){
    String prefix="page-test-"+UUID.randomUUID();
    try{

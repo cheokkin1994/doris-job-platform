@@ -54,8 +54,17 @@ public class BrowseController {
         if(!date.isBlank()){where+=" AND created_at>=? AND created_at<?";var day=java.time.LocalDate.parse(date);args.add(day.atStartOfDay().minusHours(8));args.add(day.plusDays(1).atStartOfDay().minusHours(8));}
         SqlPolicy.require(Set.of("asc","desc").contains(order),"排序无效");var result=new LinkedHashMap<>(page("SELECT * FROM ("+base+") q"+where,args,page,size,order.equals("asc")));
         var items=(List<Map<String,Object>>)result.get("items");Map<String,List<Tag>> tags=new HashMap<>();
-        if(!items.isEmpty()){var ids=items.stream().map(row->row.get("id").toString()).toList();String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));db.query("SELECT jt.job_id,t.tag_id,t.tag_name,t.enabled FROM job_tag jt JOIN tag_definition t ON t.tag_id=jt.tag_id WHERE jt.job_id IN ("+placeholders+") ORDER BY t.tag_name",(org.springframework.jdbc.core.RowCallbackHandler)r->tags.computeIfAbsent(r.getString(1),k->new ArrayList<>()).add(new Tag(r.getString(2),r.getString(3),r.getBoolean(4))),ids.toArray());}
+        Map<String,Map<String,String>> pendingActions=new HashMap<>();
+        if(!items.isEmpty()){
+            var ids=items.stream().map(row->row.get("id").toString()).toList();
+            String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
+            db.query("SELECT jt.job_id,t.tag_id,t.tag_name,t.enabled FROM job_tag jt JOIN tag_definition t ON t.tag_id=jt.tag_id WHERE jt.job_id IN ("+placeholders+") ORDER BY t.tag_name",
+                (org.springframework.jdbc.core.RowCallbackHandler)r->tags.computeIfAbsent(r.getString(1),k->new ArrayList<>()).add(new Tag(r.getString(2),r.getString(3),r.getBoolean(4))),ids.toArray());
+            db.query("SELECT platform_job_id,request_id,operation_type,status FROM operation_request WHERE platform_job_id IN ("+placeholders+") AND status IN ('QUEUED','RUNNING','PENDING_CONFIRMATION') AND operation_type IN ('PAUSE','RESUME','DELETE') ORDER BY request_id DESC",
+                (org.springframework.jdbc.core.RowCallbackHandler)r->pendingActions.putIfAbsent(r.getString(1),Map.of("id",r.getString(2),"type",r.getString(3),"status",r.getString(4))),ids.toArray());
+        }
         for(var row:items){String id=row.get("id").toString();row.put("id",id);row.put("createdAt",row.get("created_at"));row.put("nativeId",Objects.toString(row.get("native_id"),null));row.put("nativeName",row.get("native_name"));row.put("tags",tags.getOrDefault(id,List.of()));
+            row.put("pendingAction",pendingActions.get(id));
             var definition=new LinkedHashMap<String,Object>();definition.put("schedule",row.get("schedule")==null?null:store.object(row.get("schedule").toString()));definition.put("target",row.get("target"));definition.put("dateColumn",row.get("date_column"));var version=new LinkedHashMap<String,Object>();version.put("id",Objects.toString(row.get("version_id"),""));version.put("number",row.get("version"));version.put("publishedAt",row.get("published_at"));version.put("definition",definition);row.put("versions",List.of(version));
         }return result;
     }
