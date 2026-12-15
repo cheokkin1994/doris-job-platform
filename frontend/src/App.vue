@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, loadSession, requestKey } from './api'
+import PlatformShell from './components/PlatformShell.vue'
 import RemoteJobSelect from './components/RemoteJobSelect.vue'
 import PageControls from './components/PageControls.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
@@ -10,8 +11,11 @@ import DailyOverview from './components/DailyOverview.vue'
 import BackfillWorkspace from './components/BackfillWorkspace.vue'
 import { platformTime, matchesRange, newestFirst } from './time'
 
-const titles = { overview: '本日概览', jobs: 'Job 管理', editor: '编辑 Job', query: 'SQL 查询', backfill: '历史回填', releases: '发布记录', runs: '运行记录', backfillRuns: '回填记录', audit: '操作记录', tags: '标签管理', history: '版本历史' }
-const nav = ['overview', 'jobs', 'query', 'backfill', 'releases', 'runs', 'backfillRuns', 'audit', 'tags']
+const planned = {
+  schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
+  assets: '数据目录', datasets: '数据集管理', lineage: '数据血缘',
+}
+const titles = { ...planned, overview: '本日概览', jobs: 'Job 管理', editor: '编辑 Job', query: 'SQL 查询', backfill: '历史回填', releases: '发布记录', runs: '运行记录', backfillRuns: '回填记录', audit: '操作记录', tags: '标签管理', history: '版本历史' }
 const view = ref('jobs'), session = ref(null), loading = ref(true), busy = ref(false), error = ref(''), notice = ref('')
 const paging = reactive({ page: 1, total: 0, size: 20 }), historyItems = ref([])
 let browseGeneration = 0, browseTimer
@@ -351,19 +355,22 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTi
 </script>
 
 <template>
-  <div class="shell">
-    <aside class="sidebar"><div class="brand"><span class="logo">D</span><div><strong>数据任务管理平台</strong><small>任务研发与管理</small></div></div><nav aria-label="功能导航"><button v-for="item in nav" :key="item" :class="{ active: view === item }" @click="navigate(item)">{{ titles[item] }}</button></nav><div class="sidebar-foot">Doris 4.1.5<br>Asia/Shanghai</div></aside>
-    <div class="work"><header class="top"><strong>{{ titles[view] }}</strong><span class="badge" :class="session?.mode === 'demo' ? 'neutral' : 'green'">{{ session?.mode === 'demo' ? 'DEMO' : 'PROD' }}</span></header>
+  <div>
+    <PlatformShell :view="view" :titles="titles" :mode="session?.mode" @navigate="navigate">
       <main>
         <div v-if="error" class="alert error" role="alert">{{ error }}<button @click="error = ''" aria-label="关闭错误">×</button></div>
         <div v-if="notice" class="alert" role="status">{{ notice }}</div>
         <p v-if="loading" class="empty">正在连接平台服务…</p>
         <section v-else-if="!session" class="panel pad"><h1>后端尚未连接</h1><p>请确认后端服务已经启动。</p><button @click="init">重新连接</button></section>
         <template v-else>
+          <section v-if="planned[view]" class="panel placeholder">
+            <h1>{{ titles[view] }}</h1>
+            <p>功能暂未开放</p>
+          </section>
           <section v-if="view === 'overview'"><DailyOverview @runs="showJobRuns" @backfill="startBulkToday" /></section>
           <section v-if="view === 'jobs'">
             <div class="hero"><div><h1>Job 管理</h1><p>管理任务、调度与版本</p></div><div class="actions"><button :disabled="busy" @click="act(() => refresh(true))">重载</button><button class="primary" @click="openEditor()">新增 Job</button></div></div>
-            <div class="panel pad filters"><label>搜索 Job<input v-model="f.search" type="search" placeholder="名称、Doris ID 或目标表"></label><label>目标表<input v-model="f.target" placeholder="库名或表名"></label><label>标签<input v-model="f.tag" list="tag-options" placeholder="输入标签"></label><label>状态<select v-model="f.status"><option value="">未删除 Job</option><option value="ALL">全部（含已删除）</option><option v-for="status in ['DRAFT','RUNNING','PAUSED','FINISHED','MISSING','DELETED']" :key="status" :value="status">{{ statusText(status) }}</option></select></label><label>创建日期<input v-model="f.date" type="date"></label><label>排序<select v-model="f.order"><option value="desc">由新到旧</option><option value="asc">由旧到新</option></select></label></div>
+            <div class="panel pad filters job-filters"><label>搜索 Job<input v-model="f.search" type="search" placeholder="名称、Doris ID 或目标表"></label><label>目标表<input v-model="f.target" placeholder="库名或表名"></label><label>标签<input v-model="f.tag" list="tag-options" placeholder="输入标签"></label><label>状态<select v-model="f.status"><option value="">未删除 Job</option><option value="ALL">全部（含已删除）</option><option v-for="status in ['DRAFT','RUNNING','PAUSED','FINISHED','MISSING','DELETED']" :key="status" :value="status">{{ statusText(status) }}</option></select></label><label>创建日期<input v-model="f.date" type="date"></label><label>排序<select v-model="f.order"><option value="desc">由新到旧</option><option value="asc">由旧到新</option></select></label></div>
             <div class="stack"><article v-for="job in filteredJobs" :key="job.id" class="panel pad"><div class="section-head"><h2>{{ job.name }}</h2><span v-if="jobActionState(job)" class="badge status-running" role="status">{{ jobActionNames[jobActionState(job).type] }}{{ jobActionState(job).status === 'PENDING_CONFIRMATION' ? '待确认' : '处理中' }}</span><span v-else class="badge" :class="job.status === 'RUNNING' ? 'green' : 'neutral'">{{ statusText(job.status) }}</span></div><div class="tags"><span v-for="tag in job.tags" :key="tag.id" class="badge violet">{{ tag.name }}</span></div><p v-if="job.description" class="job-description">{{ job.description }}</p><dl class="facts"><div><dt>{{ job.status === 'DELETED' ? '任务状态' : job.version ? '生效版本' : '发布状态' }}</dt><dd>{{ job.status === 'DELETED' ? '已删除' : job.version ? 'v' + job.version : '未发布（草稿）' }}</dd></div><div><dt>调度</dt><dd>{{ scheduleText(currentVersion(job)?.definition.schedule) }}</dd></div><div><dt>目标表</dt><dd><code>{{ job.target }}</code></dd></div><div><dt>创建时间</dt><dd>{{ time(job.createdAt) }}</dd></div></dl><div class="actions"><button :disabled="!!jobActionState(job) || job.status === 'DELETED'" @click="openEditor(job)">编辑</button><button :disabled="busy || !!jobActionState(job) || !job.version || job.status === 'DELETED'" @click="previewManualRun(job)">立即执行</button><button :disabled="!!jobActionState(job) || !job.version || job.status === 'DELETED'" @click="selectBackfill(job)">回填</button><button @click="openHistory(job)">版本历史</button><button @click="rf.job = job.id; navigate('runs')">运行记录</button><button v-if="job.status === 'RUNNING'" :disabled="busy || !!jobActionState(job)" @click="jobAction(job, 'PAUSE')">暂停</button><button v-if="job.status === 'PAUSED'" :disabled="busy || !!jobActionState(job)" @click="jobAction(job, 'RESUME')">恢复</button><button v-if="job.status !== 'DELETED'" class="danger" :disabled="busy || !!jobActionState(job)" @click="jobAction(job, 'DELETE')">{{ job.version ? '删除' : '删除草稿' }}</button></div><details><summary>Doris 原生信息</summary><p>Name：{{ job.nativeName || '—' }} · ID：{{ job.nativeId || '—' }}</p><button v-if="!currentVersion(job)?.ddl" @click="api('/browse/job-config/'+job.id).then(j=>job.versions=j.versions)">加载原生 SQL</button><pre v-if="currentVersion(job)?.ddl">{{ currentVersion(job)?.ddl }}</pre></details></article><p v-if="!filteredJobs.length" class="panel empty">没有符合条件的 Job。</p></div>
           </section>
 
@@ -396,7 +403,7 @@ SQLState：{{ step.sqlState || '未提供' }}
           <PageControls v-if="['jobs','releases','runs','backfillRuns','audit','history'].includes(view)" :page="paging.page" :total="paging.total" :size="paging.size" :busy="busy" @change="changePage" />
         </template>
       </main>
-    </div>
+    </PlatformShell>
     <ConfirmDialog ref="confirmDialog" />
     <datalist id="tag-options"><option v-for="tag in tags.filter(t => t.enabled)" :key="tag.id" :value="tag.name" /></datalist>
     <dialog ref="runDialog" aria-labelledby="manual-run-title" @cancel="busy && $event.preventDefault()">
