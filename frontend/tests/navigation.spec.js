@@ -22,7 +22,7 @@ test('module navigation remembers tabs and keeps job detail under development', 
     for (const tab of tabs) {
       await button(tab).click()
       await expect(current).toHaveText(tab)
-      await expect(page.locator('.placeholder h1')).toHaveText(tab)
+      await expect(page.locator('main h1')).toContainText(tab)
     }
   }
   await button('展开导航').click()
@@ -45,7 +45,7 @@ test('mobile navigation opens and closes without overflowing', async ({ page }) 
   await page.getByLabel('打开导航').click()
   await page.getByRole('button', { name: '指标中心' }).click()
   await expect(page.locator('aside')).toBeHidden()
-  await expect(page.locator('.placeholder h1')).toHaveText('指标目录')
+  await expect(page.locator('main h1')).toContainText('指标目录')
 })
 
 test('login shows emblem and allows password visibility toggle', async ({ page }) => {

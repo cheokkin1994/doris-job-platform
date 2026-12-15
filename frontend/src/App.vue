@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, loadSession, requestKey } from './api'
+import MetricCenter from './metrics/MetricCenter.vue'
 import PlatformShell from './components/PlatformShell.vue'
 import RemoteJobSelect from './components/RemoteJobSelect.vue'
 import PageControls from './components/PageControls.vue'
@@ -11,6 +12,7 @@ import DailyOverview from './components/DailyOverview.vue'
 import BackfillWorkspace from './components/BackfillWorkspace.vue'
 import { platformTime, matchesRange, newestFirst } from './time'
 
+const metricViews = ['catalog', 'metrics', 'domains', 'datasets']
 const planned = {
   schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
   assets: '数据目录', datasets: '数据集管理', lineage: '数据血缘',
@@ -326,7 +328,24 @@ async function stopOperation(op) { await opAction(op, 'stop') }
 /** 调用操作进度管理接口，再刷新页面记录。 */
 async function opAction(op, action) { await act(async () => { await api(`/operations/${op.id}/${action}`, { method: 'POST' }); await refresh() }) }
 /** 加载会话及初始业务数据；未登录时跳转平台登录页。 */
-async function init() { loading.value = true; error.value = ''; try { session.value = await loadSession(); querySql.value = session.value.sampleSql; await refresh(); await loadTables() } catch (e) { if (e.status === 401) { window.location.assign('/login.html'); return }; error.value = e.message } finally { loading.value = false } }
+function openDemoView() {
+  const page = location.hash === '#trial' ? 'catalog' : location.hash.slice(1)
+  if (session.value?.mode === 'demo' && metricViews.includes(page)) navigate(page)
+}
+async function init() {
+  loading.value = true
+  error.value = ''
+  try {
+    session.value = await loadSession()
+    querySql.value = session.value.sampleSql
+    await refresh()
+    await loadTables()
+    openDemoView()
+  } catch (e) {
+    if (e.status === 401) { window.location.assign('/login.html'); return }
+    error.value = e.message
+  } finally { loading.value = false }
+}
 
 /** 回填记录每 10 秒加载进度，其他页面保留原有刷新频率。 */
 function startProgressPolling() {
@@ -349,9 +368,9 @@ function startProgressPolling() {
 }
 watch(view, () => { if (timer) startProgressPolling() })
 /** 组件挂载后加载初始数据，并按需要建立进度跟踪。 */
-onMounted(async () => { await init(); if (!disposed) startProgressPolling() })
+onMounted(async () => { window.addEventListener('hashchange', openDemoView); await init(); if (!disposed) startProgressPolling() })
 /** 组件销毁时清理轮询或待确认回调，避免遗留异步工作。 */
-onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTimer) })
+onUnmounted(() => { window.removeEventListener('hashchange', openDemoView); disposed = true; clearInterval(timer); clearTimeout(browseTimer) })
 </script>
 
 <template>
@@ -363,7 +382,9 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTi
         <p v-if="loading" class="empty">正在连接平台服务…</p>
         <section v-else-if="!session" class="panel pad"><h1>后端尚未连接</h1><p>请确认后端服务已经启动。</p><button @click="init">重新连接</button></section>
         <template v-else>
-          <section v-if="planned[view]" class="panel placeholder">
+          <MetricCenter v-if="session.mode === 'demo' && metricViews.includes(view)"
+            :key="view" :view="view" :title="titles[view]" @navigate="navigate" />
+          <section v-else-if="planned[view]" class="panel placeholder">
             <h1>{{ titles[view] }}</h1>
             <p>功能暂未开放</p>
           </section>
