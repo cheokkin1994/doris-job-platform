@@ -38,17 +38,17 @@ test('editing requires validation, trial and explicit confirmation before publis
 
 test('tag create, popup references and deletion are independent of the prototype', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '标签管理', exact: true }).click()
+  await page.getByRole('button', { name: '系统管理', exact: true }).click()
   const name = `浏览器标签-${Date.now()}`
   await page.getByPlaceholder('输入新的文字标签').fill(name)
   await page.getByRole('button', { name: '新增标签', exact: true }).click()
   await page.getByPlaceholder('输入标签名称', { exact: true }).fill(name)
-  await page.getByRole('button', { name: '查看引用 Job（0）', exact: true }).click()
+  await page.getByRole('button', { name: '查看引用 Job', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(page.getByText('暂无匹配的引用 Job。')).toBeVisible()
   await page.getByRole('button', { name: '关闭', exact: true }).click()
-  page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认删除' }).click()
   await expect(page.getByText('没有符合条件的标签。')).toBeVisible()
 })
 
@@ -68,10 +68,11 @@ test('backfill uses preview and keeps individual dates', async ({ page }) => {
 
 test('failure example exposes raw log and date/status filters', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('button', { name: '回填记录', exact: true }).click()
+  await page.getByRole('button', { name: '运维中心' }).click()
+  await page.getByRole('navigation', { name: '功能导航' }).getByRole('button', { name: '回填记录', exact: true }).click()
   const example = page.locator('main article').filter({ hasText: '示例数据：回填失败' })
-  await expect(example).toBeVisible()
-  await expect(example.getByText(/示例 Doris 返回/)).toBeVisible()
+  await example.getByText('日期明细与完整执行日志').click()
+  await expect(example.getByText(/示例 Doris 返回/).first()).toBeVisible()
   await example.getByRole('combobox', { name: '执行状态', exact: true }).selectOption('FAILED')
   await expect(example.locator('.step')).toHaveCount(1)
   await example.getByLabel('搜索调度／业务日期', { exact: true }).fill('1900-01')
@@ -79,6 +80,18 @@ test('failure example exposes raw log and date/status filters', async ({ page })
   await page.screenshot({ path: 'test-results/execution-records.png', fullPage: true })
 })
 
+
+// 列表、记录详情及回填日期分别由浏览接口返回。
+async function mockRecord(page, op) {
+  await page.route('**/api/browse/records?*', route => {
+    const section = new URL(route.request().url()).searchParams.get('section')
+    const items = section === (op.type === 'BACKFILL' ? 'backfillRuns' : 'runs') ? [op] : []
+    return route.fulfill({ json: { items, total: items.length } })
+  })
+  await page.route('**/api/browse/operation/' + op.id, route => route.fulfill({ json: op }))
+  await page.route('**/api/browse/backfill/' + op.id + '/dates?*', route =>
+    route.fulfill({ json: { items: op.payload.steps, total: op.payload.steps.length } }))
+}
 
 test('whole backfill can stop pending dates and reload the in-flight result', async ({ page }) => {
   const op = {
@@ -89,8 +102,8 @@ test('whole backfill can stop pending dates and reload the in-flight result', as
       { date: '2026-11-24', partition: 'p20261124', label: 'bf_ui_second', status: 'QUEUED', attempt: 1, sql: 'SELECT 2' },
     ] },
   }
-  let stopped = false, reloaded = false
-  await page.route('**/api/runs?*', route => route.fulfill({ json: { operations: [op], tasks: [], warning: null } }))
+  let stopped = false, reloaded = false, finish = false
+  await mockRecord(page, op)
   await page.route('**/api/operations/900001/stop', route => {
     expect(route.request().method()).toBe('POST')
     stopped = true
@@ -98,8 +111,9 @@ test('whole backfill can stop pending dates and reload the in-flight result', as
     op.payload.steps[1].status = 'STOPPED'
     return route.fulfill({ json: op })
   })
-  await page.route('**/api/operations/900001?reload=true', route => {
-    expect(route.request().method()).toBe('GET')
+  await page.route('**/api/operations/900001/refresh', route => {
+    expect(route.request().method()).toBe('POST')
+    if (!finish) return route.fulfill({ json: op })
     reloaded = true
     op.status = 'STOPPED'
     op.payload.summaryStatus = 'STOPPED'
@@ -107,12 +121,15 @@ test('whole backfill can stop pending dates and reload the in-flight result', as
     return route.fulfill({ json: { operation: op, steps: [] } })
   })
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('button', { name: '回填记录', exact: true }).click()
+  await page.getByRole('button', { name: '运维中心' }).click()
+  await page.getByRole('navigation', { name: '功能导航' }).getByRole('button', { name: '回填记录', exact: true }).click()
   const record = page.locator('main article').filter({ hasText: '停止与重载测试' })
   await record.getByText('日期明细与完整执行日志', { exact: true }).click()
   await record.getByRole('button', { name: '停止后续下发', exact: true }).click()
+  await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.getByRole('button', { name: '停止后续下发', exact: true })).toHaveCount(0)
   await expect(record.getByText('已停止后续下发，已下发日期按 Doris 结果更新', { exact: false })).toBeVisible()
+  finish = true
   await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.locator('.step').first().locator('.badge')).toHaveText('成功')
   await expect(record.locator('.step').last().locator('.badge')).toHaveText('已停止')
@@ -132,18 +149,20 @@ test('scheduled retry history shows three retries at one-minute intervals and ca
       ],
     },
   }
-  await page.route('**/api/runs?*', route => route.fulfill({ json: { operations: [op], tasks: [], warning: null } }))
+  await mockRecord(page, op)
   await page.route('**/api/operations/900002/stop', route => {
     expect(route.request().method()).toBe('POST')
     op.payload.stopRequested = true
     return route.fulfill({ json: op })
   })
-  await page.route('**/api/operations/900002?reload=true', route => {
+  let finish = false
+  await page.route('**/api/operations/900002/refresh', route => {
+    if (!finish) return route.fulfill({ json: op })
     op.status = 'SUCCEEDED'; op.payload.attempts[1].status = 'SUCCEEDED'
     return route.fulfill({ json: { operation: op, steps: [] } })
   })
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('button', { name: '回填记录', exact: true }).click()
+  await page.getByRole('button', { name: '运维中心' }).click()
   await page.getByRole('combobox', { name: '类型', exact: true }).selectOption('TASK_RETRY')
   const record = page.locator('main article').filter({ hasText: '定时自动重跑测试' })
   await record.getByText('自动重跑明细', { exact: true }).click()
@@ -151,8 +170,10 @@ test('scheduled retry history shows three retries at one-minute intervals and ca
   await expect(record.getByRole('heading', { name: '第 1 次重跑' })).toBeVisible()
   await expect(record.getByText('首次重跑失败', { exact: true })).toBeVisible()
   await record.getByRole('button', { name: '停止自动重跑', exact: true }).click()
+  await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.getByRole('button', { name: '停止自动重跑', exact: true })).toHaveCount(0)
   await expect(record.getByText('已停止后续自动重跑，已提交的重跑按 Doris 结果更新。')).toBeVisible()
+  finish = true
   await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.locator('.badge').first()).toHaveText('成功')
   await expect(record.locator('.step').last().locator('.badge')).toHaveText('成功')
@@ -165,7 +186,7 @@ test('backfill failures support single-day and checked-date batch retry', async 
     payload: { backfill: { mode: 'BATCH', batchSize: 2 }, steps: dates.map((date, index) => ({ date, partition: `p${index}`, label: `bf_${index}`, status: 'FAILED', attempt: 1, sql: 'SELECT 1', error: 'remote failure' })) },
   }
   const submissions = []
-  await page.route('**/api/runs?*', route => route.fulfill({ json: { operations: [op], tasks: [], warning: null } }))
+  await mockRecord(page, op)
   await page.route('**/api/operations/900003/retry', route => {
     expect(route.request().method()).toBe('POST')
     const body = route.request().postDataJSON()
@@ -176,11 +197,13 @@ test('backfill failures support single-day and checked-date batch retry', async 
     return route.fulfill({ json: op })
   })
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('button', { name: '回填记录', exact: true }).click()
+  await page.getByRole('button', { name: '运维中心' }).click()
+  await page.getByRole('navigation', { name: '功能导航' }).getByRole('button', { name: '回填记录', exact: true }).click()
   const record = page.locator('main article').filter({ hasText: '选定日期重试测试' })
   await record.getByText('日期明细与完整执行日志', { exact: true }).click()
   await expect(record.getByRole('button', { name: '批量重试（0）', exact: true })).toBeDisabled()
   await record.locator('.step').first().getByRole('button', { name: '重试这一天', exact: true }).click()
+  await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.locator('.step').first().locator('.badge')).toHaveText('成功')
   await expect(record.locator('.badge').first()).toHaveText('失败')
   await page.getByRole('combobox', { name: '执行结果', exact: true }).selectOption('FAILED')
@@ -193,26 +216,31 @@ test('backfill failures support single-day and checked-date batch retry', async 
   await expect(record.getByRole('button', { name: '批量重试（2）', exact: true })).toBeEnabled()
   await page.screenshot({ path: 'test-results/backfill-selected-retry.png', fullPage: true })
   await record.getByRole('button', { name: '批量重试（2）', exact: true }).click()
+  await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.locator('.badge').first()).toHaveText('成功')
   expect(submissions).toEqual([[dates[0]], [dates[1], dates[2]]])
 })
 
 test('real demo provides visible retry controls and executes selected failures', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('button', { name: '回填记录', exact: true }).click()
+  await page.getByRole('button', { name: '运维中心' }).click()
+  await page.getByRole('navigation', { name: '功能导航' }).getByRole('button', { name: '回填记录', exact: true }).click()
   const responsePromise = page.waitForResponse(response => response.url().endsWith('/api/demo/backfill-retry-example') && response.request().method() === 'POST')
   await page.getByRole('button', { name: '创建失败重试演示', exact: true }).click()
   const created = await (await responsePromise).json()
   await expect(page.getByRole('status')).toContainText(`请求 ${created.id}`)
   const record = page.locator('main article').filter({ hasText: '回填失败重试演示' }).first()
   await expect(record.locator('p').first()).toContainText(`请求 ${created.id}`)
-  await expect(record.getByRole('heading', { name: '回填失败重试演示 · 回填', exact: true })).toBeVisible()
+  await expect(record.getByRole('heading', { name: '回填失败重试演示 · 历史回填', exact: true })).toBeVisible()
+  await record.getByText('日期明细与完整执行日志').click()
   await expect(record.getByRole('button', { name: '重试这一天', exact: true })).toHaveCount(2)
   await expect(record.getByRole('button', { name: '重试全部失败日期', exact: true })).toBeVisible()
   await record.getByRole('button', { name: '重试这一天', exact: true }).first().click()
+  await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.getByRole('button', { name: '重试这一天', exact: true })).toHaveCount(1)
-  await record.getByRole('button', { name: '选择当前筛选失败日期', exact: true }).click()
+  await record.getByRole('button', { name: '选择本页失败日期', exact: true }).click()
   await record.getByRole('button', { name: '批量重试（1）', exact: true }).click()
+  await record.getByRole('button', { name: '重载', exact: true }).click()
   await expect(record.locator('.badge').first()).toHaveText('成功', { timeout: 15000 })
   await expect(record.getByRole('button', { name: '重试这一天', exact: true })).toHaveCount(0)
 })
