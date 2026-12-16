@@ -14,6 +14,7 @@ test('module navigation remembers tabs and keeps job detail under development', 
   await expect(page.locator('.identity strong')).toBeHidden()
   await expect(page.getByAltText('MUST 校徽')).toBeVisible()
   for (const [section, tabs] of [
+    ['数据开发', ['自定义任务', 'Job 管理']],
     ['指标中心', ['指标目录', '指标管理', '主题域管理']],
     ['资产中心', ['数据目录', '数据集管理', '数据血缘']],
     ['运维中心', ['任务调度']],
@@ -22,7 +23,8 @@ test('module navigation remembers tabs and keeps job detail under development', 
     for (const tab of tabs) {
       await button(tab).click()
       await expect(current).toHaveText(tab)
-      await expect(page.locator('main h1')).toContainText(tab)
+      if (['自定义任务', '任务调度'].includes(tab)) await expect(page.locator('main')).toBeEmpty()
+      else await expect(page.locator('main h1')).toContainText(tab)
     }
   }
   await button('展开导航').click()

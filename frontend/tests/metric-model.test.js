@@ -77,11 +77,37 @@ test('source checks respect the configured partition and detect schema drift', (
   assert.throws(() => verify(ds, 'partition'), /分区字段/)
   assert.throws(() => verify(ds, 'missing'), /找不到/)
   assert.throws(() => verify(ds, 'denied'), /读取权限/)
-  assert.throws(() => verify({...ds, partition:'指定分区', start:'2020-01-02'}, 'original'), /分区没有/)
+  assert.throws(() => verify({ ...ds, partition: '指定分区', start: '2020-01-02' }, 'original'), /分区没有/)
   assert.equal(health(ds, 'extended', metrics), '结构有变更')
-  const next = {...ds, fields:compare(ds, 'extended', metrics).merged}
+  const next = { ...ds, fields: compare(ds, 'extended', metrics).merged }
   assert.equal(health(next, 'extended', metrics), '正常')
   assert.equal(health(next, 'broken', metrics), '字段异常')
   assert.throws(() => checkMetric(metrics[0].versions[0], ds, 'broken'), /来源字段/)
   assert.deepEqual(checkMetric(metrics[0].versions[0], ds, 'extended').results, [['37.26']])
+})
+
+import { withExamples, calculate, plan, impacts } from '../src/metrics/derived.js'
+
+test('derived totals, shared fields, transitive references and cycle rejection', () => {
+  const { metrics } = withExamples(seed())
+  const same = metrics.at(-2).versions[0]
+  const cross = metrics.at(-1).versions[0]
+  const scenario = () => 'original'
+  assert.equal(calculate(metrics, same, scenario, ['faculty']).results.length, 3)
+  assert.deepEqual(calculate(metrics, cross, scenario).results, [['1.05']])
+  assert.throws(() => calculate(metrics, cross, scenario, ['faculty']), /分组/)
+  assert.throws(() => plan(metrics, { ...same, derived: '${RES_PER_AUTHOR}' }), /循环/)
+  assert.throws(() => plan(metrics, { ...same, derived: '${MISSING}' }), /未发布/)
+  const nested = { ...same, code: 'TEST', derived: '${RES_PER_TEACHER} * 100' }
+  metrics.push({ live: true, versions: [nested] })
+  assert.equal(impacts(metrics, 'HR_TEACHERS').at(-1).path.length, 3)
+  assert.deepEqual(calculate(metrics, nested, scenario).results, [['105.47']])
+  assert.throws(() => plan(metrics, { ...cross, derived: '${TEST}' }), /循环/)
+})
+
+test('restricted trial fields apply to manual SQL without changing the fixed predicate', () => {
+  const m = seed().metrics[1].versions[0]
+  m.filterFields = ['faculty']
+  assert.deepEqual(evaluate(m, m.snapshot).results, [['212']])
+  assert.throws(() => evaluate(m, m.snapshot, [], { manual: true, sql: "campus = '主校区'" }), /campus/)
 })

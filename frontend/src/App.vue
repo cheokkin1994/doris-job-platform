@@ -14,7 +14,7 @@ import { platformTime, matchesRange, newestFirst } from './time'
 
 const metricViews = ['catalog', 'metrics', 'domains', 'datasets']
 const planned = {
-  schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
+  custom: '自定义任务', schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
   assets: '数据目录', datasets: '数据集管理', lineage: '数据血缘',
 }
 const titles = { ...planned, overview: '本日概览', jobs: 'Job 管理', editor: '编辑 Job', query: 'SQL 查询', backfill: '历史回填', releases: '发布记录', runs: '运行记录', backfillRuns: '回填记录', audit: '操作记录', tags: '标签管理', history: '版本历史' }
@@ -330,7 +330,7 @@ async function opAction(op, action) { await act(async () => { await api(`/operat
 /** 加载会话及初始业务数据；未登录时跳转平台登录页。 */
 function openDemoView() {
   const page = location.hash === '#trial' ? 'catalog' : location.hash.slice(1)
-  if (session.value?.mode === 'demo' && metricViews.includes(page)) navigate(page)
+  if (session.value?.mode === 'demo' && [...metricViews, 'custom', 'schedule'].includes(page)) navigate(page)
 }
 async function init() {
   loading.value = true
@@ -384,7 +384,7 @@ onUnmounted(() => { window.removeEventListener('hashchange', openDemoView); disp
         <template v-else>
           <MetricCenter v-if="session.mode === 'demo' && metricViews.includes(view)"
             :key="view" :view="view" :title="titles[view]" @navigate="navigate" />
-          <section v-else-if="planned[view]" class="panel placeholder">
+          <section v-else-if="planned[view] && !['custom', 'schedule'].includes(view)" class="panel placeholder">
             <h1>{{ titles[view] }}</h1>
             <p>功能暂未开放</p>
           </section>

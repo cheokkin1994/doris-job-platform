@@ -5,7 +5,7 @@ const props = defineProps({ view: String, titles: Object, mode: String })
 const emit = defineEmits(['navigate'])
 const sections = [
   { name: '工作台', pages: ['overview'], icon: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
-  { name: '数据开发', pages: ['jobs','query','backfill','releases'], icon: 'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16' },
+  { name: '数据开发', pages: ['jobs','query','custom','backfill','releases'], icon: 'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16' },
   { name: '运维中心', pages: ['runs','backfillRuns','schedule'], icon: 'M3 13h4l3-8 4 14 3-8 2 2h3' },
   { name: '指标中心', pages: ['catalog','metrics','domains'], icon: 'M3 3v18h18 M8 16v-5 M13 16V5 M18 16V8' },
   { name: '资产中心', pages: ['assets','datasets','lineage'], icon: 'M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0-18 0v12a9 3.5 0 0 0 18 0V6 M3 12a9 3.5 0 0 0 18 0' },

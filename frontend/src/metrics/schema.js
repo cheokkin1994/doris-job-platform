@@ -95,8 +95,8 @@ export function health(d, scenario, records) {
   }
 }
 
-export function checkMetric(m, d, scenario, groups = [], extra, dates) {
-  const result = evaluate(m, d, groups, extra, dates)
+export function checkMetric(m, d, scenario, groups = [], extra, dates, raw = false) {
+  const result = evaluate(m, d, groups, extra, dates, raw)
   const fields = sourceFields(d, scenario)
   const used = new Set(['dt', ...m.allowed, ...result.refs, ...result.calc])
   for (const id of used) {

@@ -39,7 +39,13 @@ function table(name, desc, grain, schema, makeRows) {
   })
   const data = ['2025-12-31', '2026-06-30'].flatMap((dt, k) =>
     rows.flatMap(([faculty, campus, ...args]) =>
-      makeRows(...args, k).map((r) => ({ faculty, campus, dt, source_batch: 'B' + dt.replaceAll('-', ''), ...r }))
+      makeRows(...args, k).map((r) => ({
+        faculty,
+        campus,
+        dt,
+        source_batch: 'B' + dt.replaceAll('-', ''),
+        ...r,
+      }))
     )
   )
   return { name, desc, grain, fields, data }
@@ -77,7 +83,13 @@ export const sources = {
             papers: papers + i + k,
             intl_papers: intl + i,
           },
-          { teacher_id: id + 'B', publish_year: year, publish_status: 'PUBLISHED', papers: 8 + i, intl_papers: 3 },
+          {
+            teacher_id: id + 'B',
+            publish_year: year,
+            publish_status: 'PUBLISHED',
+            papers: 8 + i,
+            intl_papers: 3,
+          },
           { teacher_id: id, publish_year: year, publish_status: 'DRAFT', papers: 2, intl_papers: 0 },
         ])
         .flatMap(datedBatches)
@@ -304,11 +316,21 @@ export function upgradeDates(db) {
   return db
 }
 
+export function trialDataset(m, ds) {
+  if (!m.filterFields) return ds
+  return {
+    ...ds,
+    fields: ds.fields.map((f) => ({ ...f, filter: f.filter && m.filterFields.includes(f.id) })),
+  }
+}
+
 export function query(m, ds, keys = [], extra = emptyFilter(), dates = emptyDates()) {
   const direct = m.mode === 2
   const labels = direct ? [...new Set([...keys, ...m.allowed])] : keys
   const partitionSQL = partition(ds, dates.partitionOverride || m.partitionOverride || ds)
-  const filters = [partitionSQL, condition(m.fixed, ds), condition(extra, ds)].filter(Boolean)
+  const filters = [partitionSQL, condition(m.fixed, ds), condition(extra, trialDataset(m, ds))].filter(
+    Boolean
+  )
   const periods = {}
   for (const id of keys) {
     const field = ds.fields.find((f) => f.id === id)
@@ -332,24 +354,28 @@ export function query(m, ds, keys = [], extra = emptyFilter(), dates = emptyDate
     .join('\n')
   return { sql, labels, periods, partitionSQL }
 }
-export function evaluate(m, ds, keys = [], extra = emptyFilter(), dates = emptyDates()) {
+export function evaluate(m, ds, keys = [], extra = emptyFilter(), dates = emptyDates(), raw = false) {
   const { sql, labels, periods, partitionSQL } = query(m, ds, keys, extra, dates)
   const data = sources[ds.source].data
   const latest = partitionDays(ds)[0]
   const where = partitionSQL.replace('(SELECT MAX(dt) FROM ' + ds.source + ')', "'" + latest + "'")
   const refs = new Set()
   const filters = [m.fixed, extra]
-    .map((f) => condition(f, ds))
+    .map((f, i) => {
+      const scope = i ? trialDataset(m, ds) : ds
+      const sql = condition(f, scope)
+      return sql && compileSQL(sql, false, scope.fields)
+    })
     .filter(Boolean)
-    .map((text) => {
-      const c = compileSQL(text, false, ds.fields)
+    .map((c) => {
       c.refs.forEach((id) => refs.add(id))
       return c.get
     })
   if (where) filters.push(compileSQL(where, false, [{ id: 'dt', filter: true }]).get)
   const filtered = data.filter((row) => filters.every((f) => f(row)))
   const direct = m.mode === 2
-  if (!m.allowed.every((id) => ds.fields.some((f) => f.id === id && f.group))) throw Error('包含未开放的分组字段')
+  if (!m.allowed.every((id) => ds.fields.some((f) => f.id === id && f.group)))
+    throw Error('包含未开放的分组字段')
   if (direct && !ds.fields.some((f) => f.id === m.field && f.calc)) throw Error('请选择可计算字段')
   const agg = direct ? null : compileSQL(formula(m), true, ds.fields)
   const groups = new Map()
@@ -363,7 +389,7 @@ export function evaluate(m, ds, keys = [], extra = emptyFilter(), dates = emptyD
     if (typeof v === 'number' && !Number.isFinite(v)) throw Error('计算结果超出范围')
     return [
       ...labels.map((id) => bucket(group[0][id], periods[id])),
-      v == null ? 'NULL' : typeof v === 'number' ? v.toFixed(m.digits) : v,
+      raw ? v : v == null ? 'NULL' : typeof v === 'number' ? v.toFixed(m.digits) : v,
     ]
   })
   const indexes = labels.map((id, i) => (periods[id] ? i : -1)).filter((i) => i >= 0)

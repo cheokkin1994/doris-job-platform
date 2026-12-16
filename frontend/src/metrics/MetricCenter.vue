@@ -13,6 +13,7 @@ import {
   dataset,
   emptyFilter,
   partitionLabel,
+  trialDataset,
   formula,
   condition,
   query,
@@ -21,12 +22,13 @@ import {
   example,
 } from './model.js'
 import { isDate, emptyDates, units } from './dates.js'
+import { plan, impacts, calculate, withExamples } from './derived.js'
 import './metrics.css'
 
 const props = defineProps({ view: String, title: String })
 const emit = defineEmits(['navigate'])
 const key = 'must.metrics.demo.v1'
-const db = ref(upgradeDates(JSON.parse(localStorage.getItem(key)) || seed()))
+const db = ref(withExamples(upgradeDates(JSON.parse(localStorage.getItem(key)) || seed())))
 const simulationKey = key + '.sources'
 const simulated = ref(JSON.parse(localStorage.getItem(simulationKey)) || {})
 const scenario = (d) => simulated.value[d.source] || 'original'
@@ -77,8 +79,61 @@ const filtered = computed(() =>
   })
 )
 const dataFor = (m) => db.value.sets.find((d) => d.code === m.dataset)
-const ds = computed(() => edit.value.snapshot || dataFor(edit.value))
+const derived = computed(() => edit.value?.derived != null)
+const impactConfirmed = ref(false)
+const selection = ref('')
+const sampleRatio = '${RES_PAPERS} / NULLIF(${HR_TEACHERS}, 0)'
+const upstream = computed(() => db.value.metrics.filter((r) => r.live && r !== item.value).map(latest))
+const affected = computed(() => (edit.value?.code ? impacts(db.value.metrics, edit.value.code) : []))
+const analysis = computed(() => {
+  if (!derived.value) return null
+  try {
+    return plan(db.value.metrics, edit.value)
+  } catch (e) {
+    return { error: e.message, leaves: [], allowed: [], versions: [] }
+  }
+})
+const ds = computed(() =>
+  derived.value ? analysis.value.leaves[0]?.snapshot : edit.value.snapshot || dataFor(edit.value)
+)
+const groupIds = computed(() => (derived.value ? analysis.value.allowed : edit.value.allowed))
+const formulaInput = ref(null)
+const operators = { '+': ' + ', '−': ' - ', '×': ' * ', '÷': ' / ', '(': '(', ')': ')' }
+const functions = [
+  { name: 'NULLIF', fallback: 0, hint: '值为 0 时返回 NULL，可用于避免除零' },
+  { name: 'ROUND', fallback: 2, hint: '四舍五入，默认保留两位小数' },
+  { name: 'COALESCE', fallback: 0, hint: '值为 NULL 时默认返回 0' },
+]
+async function insertFormula(text, fn) {
+  const input = formulaInput.value
+  const { selectionStart: start, selectionEnd: end, value } = input
+  const selected = value.slice(start, end)
+  const part = fn ? fn.name + '(' + (selected || ' ') + ', ' + fn.fallback + ')' : text
+  edit.value.derived = value.slice(0, start) + part + value.slice(end)
+  await nextTick()
+  const cursor = start + (fn && !selected ? fn.name.length + 1 : part.length)
+  input.focus()
+  input.setSelectionRange(cursor, cursor + (fn && !selected ? 1 : 0))
+}
+function insertReference() {
+  if (selection.value) insertFormula('${' + selection.value + '}')
+  selection.value = ''
+}
+function createDerived() {
+  create()
+  if (screen.value !== 'editor') return
+  edit.value.derived = ''
+  edit.value.dataset = null
+  edit.value.allowed = []
+  edit.value.digits = 2
+  selection.value = ''
+}
+function validate(m) {
+  if (m.derived != null) return calculate(db.value.metrics, m, scenario)
+  return checkMetric(m, m.snapshot || dataFor(m), scenario(m.snapshot || dataFor(m)))
+}
 const fieldUses = { group: '可分组', filter: '可筛选', calc: '可计算' }
+const filterableFields = computed(() => ds.value.fields.filter((f) => f.filter))
 const groupableFields = computed(() => ds.value.fields.filter((f) => f.group))
 const groupableIds = computed(() => groupableFields.value.map((f) => f.id))
 function selectColumn(key, enabled) {
@@ -92,7 +147,8 @@ function showDetails(r, m = shown(r)) {
   isDraft.value = r.draft === m
   nextTick(() => drawer.value.showModal())
 }
-const references = (d) => db.value.metrics.filter((r) => [latest(r), r.draft].some((m) => m?.dataset === d.code))
+const references = (d) =>
+  db.value.metrics.filter((r) => [latest(r), r.draft].some((m) => m?.dataset === d.code))
 const calcFields = computed(() => ds.value.fields.filter((f) => f.calc))
 const fieldLabel = (id) => ds.value.fields.find((f) => f.id === id)?.label || id
 const heading = computed(
@@ -183,7 +239,13 @@ function applySchema(fields) {
 function saveSet() {
   const d = set.value
   d.code = d.code.trim().toUpperCase()
-  if (!d.code || !d.name.trim() || !d.owner.trim() || !d.grain.trim() || d.fields.some((f) => !f.label.trim()))
+  if (
+    !d.code ||
+    !d.name.trim() ||
+    !d.owner.trim() ||
+    !d.grain.trim() ||
+    d.fields.some((f) => !f.label.trim())
+  )
     throw Error('请填写完整的数据集信息')
   if (db.value.sets.some((x) => x.code !== origin.value && (x.name === d.name || x.code === d.code)))
     throw Error('名称或编码已使用')
@@ -214,7 +276,8 @@ function saveSet() {
   persist('数据集已保存')
 }
 function create(r) {
-  const t = domains.value.find((x) => x.enabled && x.code === domain.value) || domains.value.find((x) => x.enabled)
+  const t =
+    domains.value.find((x) => x.enabled && x.code === domain.value) || domains.value.find((x) => x.enabled)
   if (!t) return (error.value = '请先启用一个主题域')
   item.value = null
   edit.value = r
@@ -258,9 +321,11 @@ function switchSet() {
   const field = calcFields.value.find((f) => f.type === 'BIGINT')
   Object.assign(edit.value, {
     partitionOverride: null,
+    filterFields: null,
     allowed: groupableIds.value,
     fixed: emptyFilter(),
-    field: field?.id || calcFields.value.find((f) => f.id === 'teacher_id')?.id || calcFields.value[0]?.id || '',
+    field:
+      field?.id || calcFields.value.find((f) => f.id === 'teacher_id')?.id || calcFields.value[0]?.id || '',
     fn: field ? 'SUM' : 'COUNT DISTINCT',
     expr: '',
   })
@@ -276,11 +341,13 @@ function save(run) {
     db.value.metrics.some(
       (r) =>
         r !== item.value &&
-        [latest(r), r.draft].some((x) => x && (x.code === m.code || (x.domain === m.domain && x.name === m.name)))
+        [latest(r), r.draft].some(
+          (x) => x && (x.code === m.code || (x.domain === m.domain && x.name === m.name))
+        )
     )
   )
     throw Error('编码已使用或主题域内存在同名指标')
-  checkMetric(m, ds.value, scenario(ds.value))
+  validate(m)
   if (!item.value) {
     db.value.metrics.unshift({ live: false, versions: [], draft: copy(m) })
     item.value = db.value.metrics[0]
@@ -301,9 +368,11 @@ onMounted(() => {
 })
 onUnmounted(() => window.removeEventListener('hashchange', openTrialLink))
 function trial(r) {
-  dates.value = emptyDates()
+  dates.value = { ...emptyDates(), parts: {} }
+  impactConfirmed.value = false
   drawer.value?.close()
   open(r, 'trial')
+  dates.value.filters = Object.fromEntries((analysis.value?.leaves || []).map((m) => [m.code, emptyFilter()]))
   extra.value = emptyFilter()
   groups.value = []
   result.value = null
@@ -321,6 +390,10 @@ watch(
 )
 const preview = computed(() => {
   try {
+    if (derived.value)
+      return screen.value === 'editor'
+        ? validate(edit.value).sql
+        : calculate(db.value.metrics, edit.value, scenario, groups.value, dates.value).sql
     return screen.value === 'editor'
       ? query(edit.value, ds.value).sql
       : query(edit.value, ds.value, groups.value, extra.value, dates.value).sql
@@ -332,19 +405,31 @@ function run() {
   result.value = null
   confirmed.value = false
   const start = performance.now()
-  const res = checkMetric(edit.value, ds.value, scenario(ds.value), groups.value, extra.value, dates.value)
+  const res = derived.value
+    ? calculate(db.value.metrics, edit.value, scenario, groups.value, dates.value)
+    : checkMetric(edit.value, ds.value, scenario(ds.value), groups.value, extra.value, dates.value)
   result.value = { ...res, ms: (performance.now() - start).toFixed(2) }
   nextTick(() => document.querySelector('.mc .result')?.scrollIntoView({ block: 'nearest' }))
 }
 function publish() {
-  if (!publishable.value || !confirmed.value || !result.value?.results.length) return
+  if (!publishable.value || !confirmed.value || !impactConfirmed.value) return
   const r = item.value
   if (!domains.value.some((t) => t.enabled && t.code === edit.value.domain)) throw Error('请先启用该主题域')
   const m = copy(edit.value)
   m.date = new Date().toLocaleDateString('sv-SE')
-  checkMetric(m, ds.value, scenario(ds.value))
-  m.snapshot = copy(ds.value)
-  m.publishedSQL = query(m, ds.value).sql
+  const base = validate(m)
+  if (derived.value) m.dependencies = base.versions
+  else m.snapshot = copy(ds.value)
+  m.publishedSQL = base.sql
+  const candidate = db.value.metrics.map((x) => (x === r ? { live: true, versions: [...r.versions, m] } : x))
+  for (const entry of affected.value.filter((x) => !x.draft)) {
+    try {
+      calculate(candidate, entry.m, scenario)
+    } catch (e) {
+      throw Error(entry.m.name + ' 无法使用新版本：' + e.message)
+    }
+  }
+  m.impact = affected.value.map((x) => x.path)
   r.versions.push(m)
   r.live = true
   r.draft = null
@@ -355,13 +440,18 @@ function publish() {
 }
 function restore(m) {
   if (item.value.draft && !confirm('替换当前草稿？')) return
-  evaluate(m, dataFor(m))
+  if (m.derived == null) evaluate(m, dataFor(m))
   item.value.draft = copy(m)
   delete item.value.draft.snapshot
   delete item.value.draft.publishedSQL
   persist('已恢复为草稿，请重新验算。')
 }
 function remove(r) {
+  const blocking = affected.value.filter((x) => !x.draft)
+  if (r.live && blocking.length) {
+    error.value = '请先处理已发布的下游指标：' + blocking.map((x) => x.m.name).join('、')
+    return
+  }
   if (!confirm(r.live ? '下线后将从目录隐藏，历史版本保留。' : '删除当前草稿？')) return
   if (r.live) r.live = false
   else if (r.versions.length) r.draft = null
@@ -380,6 +470,7 @@ function remove(r) {
       </div>
       <div class="actions" v-if="screen === 'list'">
         <button v-if="catalog" @click="emit('navigate', 'metrics')">管理指标 →</button>
+        <button v-if="view === 'metrics'" @click="createDerived">＋ 新增衍生指标</button>
         <button v-if="view === 'metrics'" class="primary" @click="create()">＋ 新增指标</button>
         <button v-if="view === 'domains'" class="primary" @click="subject()">＋ 新增主题域</button>
         <button v-if="view === 'datasets'" class="primary" @click="openSet()">＋ 登记数据集</button>
@@ -393,7 +484,10 @@ function remove(r) {
         <div v-if="catalog" class="panel tree">
           <h3>主题域</h3>
           <button
-            v-for="t in [{ code: '', name: '全部指标' }, ...domains.filter((t) => t.enabled || count(t.code))]"
+            v-for="t in [
+              { code: '', name: '全部指标' },
+              ...domains.filter((t) => t.enabled || count(t.code)),
+            ]"
             :class="{ on: domain === t.code }"
             @click="domain = t.code"
           >
@@ -436,7 +530,9 @@ function remove(r) {
                   </td>
                   <td>{{ domainName(shown(r).domain) }}</td>
                   <td>
-                    <span class="pill" :class="'p' + shown(r).mode">{{ modes[shown(r).mode] }}</span>
+                    <span class="pill" :class="'p' + shown(r).mode">{{
+                      shown(r).derived != null ? '衍生指标' : modes[shown(r).mode]
+                    }}</span>
                   </td>
                   <td>{{ shown(r).unit }}</td>
                   <td>
@@ -677,81 +773,149 @@ function remove(r) {
           <label>小数位数<input v-model="edit.digits" type="number" min="0" max="8" /></label>
           <label>主责部门<input v-model="edit.dept" /></label
           ><label>业务负责人<input v-model="edit.owner" /></label>
-          <label>技术负责人<input v-model="edit.tech" /></label><label>标签<input v-model="edit.tags" /></label>
+          <label>技术负责人<input v-model="edit.tech" /></label
+          ><label>标签<input v-model="edit.tags" /></label>
           <label>备注（选填）<input v-model="edit.remarks" /></label>
         </div>
         <label class="spaced"
-          >业务定义<textarea rows="2" v-model="edit.definition" placeholder="统计范围、单位及特殊口径"></textarea>
+          >业务定义<textarea
+            rows="2"
+            v-model="edit.definition"
+            placeholder="统计范围、单位及特殊口径"
+          ></textarea>
         </label>
       </div>
-      <div class="panel pad spaced">
-        <div class="bar">
-          <h2>数据来源</h2>
-          <span class="hint">{{ ds.source }}　·　{{ ds.grain }}　·　{{ ds.frequency }}</span>
-        </div>
-        <select aria-label="数据集" v-model="edit.dataset" @change="switchSet">
-          <option v-for="d in db.sets" :value="d.code">{{ d.name }}</option>
-        </select>
-        <PartitionPicker class="spaced" v-model="edit.partitionOverride" :dataset="ds" :inherited="ds" />
-        <div class="bar spaced">
-          <h3>允许分组的维度</h3>
-          <SelectionActions
-            label="允许分组的维度"
-            :count="edit.allowed.length"
-            :total="groupableIds.length"
-            @select="edit.allowed = $event ? [...groupableIds] : []"
-          />
-        </div>
-        <div class="actions">
-          <label class="check" v-for="f in groupableFields" :key="f.id"
-            ><input type="checkbox" v-model="edit.allowed" :value="f.id" />{{ f.label }}</label
-          >
-        </div>
-      </div>
-      <div class="panel pad spaced">
-        <div class="bar">
-          <h2>计算规则</h2>
-          <div class="switcher">
-            <button v-for="(s, i) in modes" :class="{ on: i === edit.mode }" @click="edit.mode = i">
-              {{ s }}
-            </button>
-          </div>
-        </div>
-        <template v-if="edit.mode === 1">
-          <textarea
-            rows="3"
-            aria-label="自定义 AGG"
-            v-model="edit.expr"
-            spellcheck="false"
-            placeholder="仅填写聚合表达式，不含 SELECT 或别名"
-          ></textarea>
-          <button v-if="ds.source === 'ads.research_output'" class="link" @click="edit.expr = example">
-            填入国际合作论文占比范例
+      <div v-if="derived" class="panel pad spaced">
+        <h2>衍生指标公式</h2>
+        <div class="actions spaced">
+          <select aria-label="引用已发布指标" v-model="selection">
+            <option value="">选择已发布指标</option>
+            <option v-for="m in upstream" :value="m.code">{{ m.name }} · {{ m.code }}</option>
+          </select>
+          <button :disabled="!selection" @click="insertReference">插入指标</button>
+          <button v-for="(sql, label) in operators" :key="label" @click="insertFormula(sql)">
+            {{ label }}
           </button>
-          <p class="hint">
-            可计算字段　{{ calcFields.map((f) => f.id).join('、') }}　·　支持 SUM、COUNT
-            DISTINCT、AVG、MIN、MAX、CASE WHEN、ROUND、NULLIF、COALESCE
-          </p>
-        </template>
-        <div class="fields" v-else>
-          <label v-if="!edit.mode"
-            >聚合函数<select v-model="edit.fn">
-              <option v-for="fn in ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'COUNT DISTINCT']">{{ fn }}</option>
-            </select></label
-          >
-          <label
-            >结果字段<select v-model="edit.field">
-              <option v-for="f in calcFields" :value="f.id">{{ f.label }}（{{ f.id }}）</option>
-            </select></label
-          >
+          <button v-for="fn in functions" :key="fn.name" :title="fn.hint" @click="insertFormula('', fn)">
+            {{ fn.name }}
+          </button>
         </div>
-        <hr />
-        <FilterBox v-model="edit.fixed" :ds="ds" title="固定过滤条件" />
-        <details>
-          <summary>预览 SQL</summary>
-          <pre>{{ preview }}</pre>
-        </details>
+        <label class="spaced"
+          >计算公式<textarea
+            ref="formulaInput"
+            aria-label="衍生公式"
+            rows="3"
+            v-model="edit.derived"
+            placeholder="选择上游指标，使用四则运算、NULLIF、ROUND 或 COALESCE"
+          ></textarea>
+        </label>
+        <p class="hint">自动跟随最新发布版本。建议用 NULLIF 处理分母为零的情况。</p>
+        <button class="link" @click="edit.derived = sampleRatio">填入人均论文篇数范例</button>
+        <p v-if="analysis.error" class="hint">{{ analysis.error }}</p>
+        <div v-else>
+          <h3>上游依赖</h3>
+          <p v-for="v in analysis.versions">{{ v.name }}　{{ v.code }}　V{{ v.version }}</p>
+          <details>
+            <summary>预览 SQL</summary>
+            <pre>{{ preview }}</pre>
+          </details>
+        </div>
       </div>
+      <template v-else>
+        <div class="panel pad spaced">
+          <div class="bar">
+            <h2>数据来源</h2>
+            <span class="hint">{{ ds.source }}　·　{{ ds.grain }}　·　{{ ds.frequency }}</span>
+          </div>
+          <select aria-label="数据集" v-model="edit.dataset" @change="switchSet">
+            <option v-for="d in db.sets" :value="d.code">{{ d.name }}</option>
+          </select>
+          <PartitionPicker class="spaced" v-model="edit.partitionOverride" :dataset="ds" :inherited="ds" />
+          <div class="bar spaced">
+            <h3>可分组字段</h3>
+            <SelectionActions
+              label="可分组字段"
+              :count="edit.allowed.length"
+              :total="groupableIds.length"
+              @select="edit.allowed = $event ? [...groupableIds] : []"
+            />
+          </div>
+          <div class="actions">
+            <label class="check" v-for="f in groupableFields" :key="f.id"
+              ><input type="checkbox" v-model="edit.allowed" :value="f.id" />{{ f.label }}</label
+            >
+          </div>
+          <div class="bar spaced">
+            <h3>验算可筛选字段</h3>
+            <label class="check"
+              ><input
+                type="checkbox"
+                :checked="!edit.filterFields"
+                @change="edit.filterFields = $event.target.checked ? null : filterableFields.map((f) => f.id)"
+              />沿用数据集</label
+            >
+            <SelectionActions
+              v-if="edit.filterFields"
+              label="验算可筛选字段"
+              :count="edit.filterFields.length"
+              :total="filterableFields.length"
+              @select="edit.filterFields = $event ? filterableFields.map((f) => f.id) : []"
+            />
+          </div>
+          <div v-if="edit.filterFields" class="actions">
+            <label v-for="f in filterableFields" class="check"
+              ><input type="checkbox" v-model="edit.filterFields" :value="f.id" />{{ f.label }}</label
+            >
+          </div>
+          <p class="hint">仅限制验算时的临时条件，不改变固定过滤。</p>
+        </div>
+        <div class="panel pad spaced">
+          <div class="bar">
+            <h2>计算规则</h2>
+            <div class="switcher">
+              <button v-for="(s, i) in modes" :class="{ on: i === edit.mode }" @click="edit.mode = i">
+                {{ s }}
+              </button>
+            </div>
+          </div>
+          <template v-if="edit.mode === 1">
+            <textarea
+              rows="3"
+              aria-label="自定义 AGG"
+              v-model="edit.expr"
+              spellcheck="false"
+              placeholder="仅填写聚合表达式，不含 SELECT 或别名"
+            ></textarea>
+            <button v-if="ds.source === 'ads.research_output'" class="link" @click="edit.expr = example">
+              填入国际合作论文占比范例
+            </button>
+            <p class="hint">
+              可计算字段　{{ calcFields.map((f) => f.id).join('、') }}　·　支持 SUM、COUNT
+              DISTINCT、AVG、MIN、MAX、CASE WHEN、ROUND、NULLIF、COALESCE
+            </p>
+          </template>
+          <div class="fields" v-else>
+            <label v-if="!edit.mode"
+              >聚合函数<select v-model="edit.fn">
+                <option v-for="fn in ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'COUNT DISTINCT']">
+                  {{ fn }}
+                </option>
+              </select></label
+            >
+            <label
+              >结果字段<select v-model="edit.field">
+                <option v-for="f in calcFields" :value="f.id">{{ f.label }}（{{ f.id }}）</option>
+              </select></label
+            >
+          </div>
+          <hr />
+          <FilterBox v-model="edit.fixed" :ds="ds" title="固定过滤条件" />
+          <details>
+            <summary>预览 SQL</summary>
+            <pre>{{ preview }}</pre>
+          </details>
+        </div>
+      </template>
       <div class="foot">
         <button @click="attempt(() => save(false))">保存草稿</button
         ><button class="primary" @click="attempt(() => save(true))">保存并验算</button>
@@ -770,7 +934,13 @@ function remove(r) {
           <span>{{ m.date }}</span> <button @click="attempt(() => restore(m))">恢复为草稿</button>
         </div>
         <p>{{ m.note || '未填写变更说明' }}</p>
-        <div class="hint">{{ m.definition }}　·　{{ dataFor(m).source }}</div>
+        <div class="hint">
+          {{ m.definition }}　·　{{ m.derived != null ? '衍生指标' : dataFor(m).source }}
+        </div>
+        <p v-if="m.dependencies">
+          发布时引用　{{ m.dependencies.map((v) => v.name + ' V' + v.version).join('、') }}
+        </p>
+        <pre v-if="m.derived">{{ m.derived }}</pre>
         <pre>{{ m.publishedSQL || query(m, dataFor(m)).sql }}</pre>
       </div>
       <p v-if="!item.versions.length" class="empty">此指标尚未发布</p>
@@ -803,25 +973,40 @@ function remove(r) {
             >{{ val || '—' }}
           </div>
         </div>
-        <h3>{{ modes[edit.mode] }}</h3>
-        <pre>{{ formula(edit) }}</pre>
-        <h3>固定过滤条件</h3>
-        <pre>{{ condition(edit.fixed, ds) || '无限制' }}</pre>
-        <h3>数据来源</h3>
-        <div class="source">
-          <b>{{ ds.name }}</b
-          ><span>{{ ds.source }}</span
-          ><span>指标分区：{{ partitionLabel(edit.partitionOverride || ds) }}</span>
+        <div v-if="derived">
+          <h3>衍生公式</h3>
+          <pre>{{ edit.derived }}</pre>
+          <h3>当前上游 · 自动跟随最新发布版</h3>
+          <p v-if="analysis.error">{{ analysis.error }}</p>
+          <p v-for="v in analysis.versions">{{ v.name }}　V{{ v.version }}　{{ v.code }}</p>
         </div>
-        <p>可分组　{{ edit.allowed.map(fieldLabel).join('、') || '无' }}</p>
-        <p>
-          可筛选　{{
-            ds.fields
-              .filter((f) => f.filter)
-              .map((f) => f.label)
-              .join('、') || '无'
-          }}
+        <template v-else>
+          <h3>{{ modes[edit.mode] }}</h3>
+          <pre>{{ formula(edit) }}</pre>
+          <h3>固定过滤条件</h3>
+          <pre>{{ condition(edit.fixed, ds) || '无限制' }}</pre>
+          <h3>数据来源</h3>
+          <div class="source">
+            <b>{{ ds.name }}</b
+            ><span>{{ ds.source }}</span
+            ><span>指标分区：{{ partitionLabel(edit.partitionOverride || ds) }}</span>
+          </div>
+          <p>可分组　{{ edit.allowed.map(fieldLabel).join('、') || '无' }}</p>
+          <p>
+            可筛选　{{
+              trialDataset(edit, ds)
+                .fields.filter((f) => f.filter)
+                .map((f) => f.label)
+                .join('、') || '无'
+            }}
+          </p>
+        </template>
+        <h3>下游引用</h3>
+        <p v-for="x in affected.filter((a) => !catalog || !a.draft)">
+          {{ x.m.name }} · {{ x.draft ? '草稿' : 'V' + x.version }} ·
+          {{ x.path.length === 2 ? '直接' : '间接' }}
         </p>
+        <p v-if="!affected.some((a) => !catalog || !a.draft)" class="hint">暂无下游引用</p>
         <button v-if="screen === 'list'" class="primary" @click="trial(item)">指标验算</button>
       </div>
     </dialog>
@@ -832,45 +1017,84 @@ function remove(r) {
           <span class="pill">{{ isDraft ? '草稿' : 'V' + item.versions.length }}</span>
         </div>
         <p>{{ edit.definition }}</p>
-        <div class="source">
-          <b>{{ ds.name }}</b
-          ><span>{{ ds.source }}</span>
-          <PartitionPicker
-            :key="item.versions.length"
-            trial
-            v-model="dates.partitionOverride"
-            :dataset="ds"
-            :inherited="edit.partitionOverride || ds"
-          />
-        </div>
-        <div class="logic">
-          <div>
-            <h3>{{ modes[edit.mode] }}</h3>
-            <pre>{{ formula(edit) }}</pre>
+        <template v-if="derived">
+          <pre>{{ edit.derived }}</pre>
+          <p v-if="analysis.error">{{ analysis.error }}</p>
+          <div v-for="(m, i) in analysis.leaves" :key="m.code" class="source spaced">
+            <b>{{ m.name }} · V{{ analysis.versions.find((v) => v.code === m.code).version }}</b>
+            <span>{{ m.snapshot.source }}</span>
+            <strong v-if="result && !groups.length">{{ result.values[i] }} {{ m.unit }}</strong>
+            <PartitionPicker
+              trial
+              v-model="dates.parts[m.code]"
+              :dataset="m.snapshot"
+              :inherited="m.partitionOverride || m.snapshot"
+            />
+            <details v-if="trialDataset(m, m.snapshot).fields.some((f) => f.filter)" style="width: 100%">
+              <summary>
+                本次过滤条件 · {{ m.name
+                }}{{
+                  dates.filters[m.code].manual
+                    ? dates.filters[m.code].sql
+                      ? '（已设置）'
+                      : ''
+                    : dates.filters[m.code].rules.length
+                    ? '（已设置）'
+                    : ''
+                }}
+              </summary>
+              <FilterBox
+                v-model="dates.filters[m.code]"
+                :ds="trialDataset(m, m.snapshot)"
+                :title="m.name + '（仅本次）'"
+              />
+            </details>
           </div>
-          <div>
-            <h3>固定过滤条件（只读）</h3>
-            <pre>{{ condition(edit.fixed, ds) || '无限制' }}</pre>
+        </template>
+        <template v-else>
+          <div class="source">
+            <b>{{ ds.name }}</b
+            ><span>{{ ds.source }}</span>
+            <PartitionPicker
+              :key="item.versions.length"
+              trial
+              v-model="dates.partitionOverride"
+              :dataset="ds"
+              :inherited="edit.partitionOverride || ds"
+            />
           </div>
-        </div>
+          <div class="logic">
+            <div>
+              <h3>{{ modes[edit.mode] }}</h3>
+              <pre>{{ formula(edit) }}</pre>
+            </div>
+            <div>
+              <h3>固定过滤条件（只读）</h3>
+              <pre>{{ condition(edit.fixed, ds) || '无限制' }}</pre>
+            </div>
+          </div>
+        </template>
       </div>
       <template v-if="screen === 'trial'">
         <div class="panel pad spaced">
-          <template v-if="edit.mode !== 2">
+          <p v-if="derived && !groupIds.length" class="hint">
+            {{ analysis.cross ? '跨数据集仅验算总值，各来源独立读取分区。' : '当前公式仅支持总值验算。' }}
+          </p>
+          <template v-else-if="edit.mode !== 2">
             <div class="bar">
               <div class="actions">
-                <h3>分组维度</h3>
+                <h3>分组字段</h3>
                 <span class="hint">不勾选时按筛选范围整体计算</span>
               </div>
               <SelectionActions
-                label="分组维度"
+                label="分组字段"
                 :count="groups.length"
-                :total="edit.allowed.length"
-                @select="groups = $event ? [...edit.allowed] : []"
+                :total="groupIds.length"
+                @select="groups = $event ? [...groupIds] : []"
               />
             </div>
             <div class="actions">
-              <div class="date-group" v-for="id in edit.allowed" :key="id">
+              <div class="date-group" v-for="id in groupIds" :key="id">
                 <label class="check"
                   ><input type="checkbox" v-model="groups" :value="id" />{{ fieldLabel(id) }}</label
                 >
@@ -885,9 +1109,14 @@ function remove(r) {
               </div>
             </div>
           </template>
-          <span v-else class="hint">直接读取原始结果，保留各行维度，不再汇总。</span>
+          <span v-else class="hint">直接读取原始结果，保留各行字段，不再汇总。</span>
           <hr />
-          <FilterBox v-model="extra" :ds="ds" title="本次过滤条件（不保存）" />
+          <FilterBox
+            v-if="!derived && trialDataset(edit, ds).fields.some((f) => f.filter)"
+            v-model="extra"
+            :ds="trialDataset(edit, ds)"
+            title="本次过滤条件（不保存）"
+          />
           <details>
             <summary>预览 SQL</summary>
             <pre>{{ preview }}</pre>
@@ -923,12 +1152,30 @@ function remove(r) {
           </div>
           <p class="empty" v-if="!result.results.length">没有匹配数据，请检查分区和过滤条件。</p>
         </div>
-        <div v-if="publishable && result?.results.length" class="panel pad spaced">
+        <div v-if="publishable" class="panel pad spaced">
           <label>变更说明<input v-model="edit.note" placeholder="说明本次口径调整" /></label>
           <label class="check"
-            ><input type="checkbox" v-model="confirmed" />已核对计算口径及验算结果，临时条件不随版本发布</label
+            ><input
+              type="checkbox"
+              v-model="confirmed"
+            />已核对计算口径及验算结果，临时条件不随版本发布</label
           >
-          <button class="primary spaced" :disabled="!confirmed" @click="attempt(publish)">
+          <h3 class="spaced">发布影响范围 · {{ affected.length }} 项</h3>
+          <p v-if="!affected.length" class="hint">未发现下游指标</p>
+          <div v-for="x in affected" class="source spaced">
+            <b>{{ x.m.name }}</b
+            ><span>{{ x.draft ? '草稿' : 'V' + x.version }}</span>
+            <span class="pill">{{ x.path.length === 2 ? '直接引用' : '间接引用' }}</span>
+            <span>{{ x.path.join(' → ') }}</span
+            ><span>{{ x.m.owner }}</span>
+          </div>
+          <label class="check spaced"
+            ><input
+              type="checkbox"
+              v-model="impactConfirmed"
+            />已确认发布影响范围，下游自动跟随最新版本</label
+          >
+          <button class="primary spaced" :disabled="!confirmed || !impactConfirmed" @click="attempt(publish)">
             发布 V{{ item.versions.length + 1 }}
           </button>
         </div>
