@@ -1,4 +1,4 @@
--- H2 本地演示专用结构；正式 MySQL 只执行根目录 mysql/init.sql。
+-- H2 本地演示专用结构；正式 MySQL 由 Flyway 管理。
 
 
 
@@ -253,4 +253,20 @@ CREATE TABLE IF NOT EXISTS daily_overview_snapshot (
     snapshot_json LONGTEXT NOT NULL,
     PRIMARY KEY (snapshot_id),
     UNIQUE KEY uq_daily_overview_date (business_date)
+);
+
+CREATE TABLE IF NOT EXISTS metric_domain (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(64) NOT NULL UNIQUE,
+    name VARCHAR(128) NOT NULL UNIQUE,
+    department VARCHAR(128) NOT NULL,
+    owner_name VARCHAR(128) NOT NULL,
+    description VARCHAR(1000) NOT NULL DEFAULT '',
+    sort_no INT NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 1,
+    created_by VARCHAR(128) NOT NULL,
+    updated_by VARCHAR(128) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 );

@@ -14,6 +14,7 @@ test('module navigation remembers tabs and keeps job detail under development', 
   await expect(page.locator('.identity strong')).toBeHidden()
   await expect(page.getByAltText('MUST 校徽')).toBeVisible()
   for (const [section, tabs] of [
+    ['数据开发', ['自定义任务', 'Job 管理']],
     ['指标中心', ['指标目录', '指标管理', '主题域管理']],
     ['资产中心', ['数据目录', '数据集管理', '数据血缘']],
     ['运维中心', ['任务调度']],
@@ -22,7 +23,8 @@ test('module navigation remembers tabs and keeps job detail under development', 
     for (const tab of tabs) {
       await button(tab).click()
       await expect(current).toHaveText(tab)
-      await expect(page.locator('.placeholder h1')).toHaveText(tab)
+      if (['自定义任务', '任务调度'].includes(tab)) await expect(page.locator('main')).toBeEmpty()
+      else await expect(page.locator('main h1')).toContainText(tab)
     }
   }
   await button('展开导航').click()
@@ -45,7 +47,7 @@ test('mobile navigation opens and closes without overflowing', async ({ page }) 
   await page.getByLabel('打开导航').click()
   await page.getByRole('button', { name: '指标中心' }).click()
   await expect(page.locator('aside')).toBeHidden()
-  await expect(page.locator('.placeholder h1')).toHaveText('指标目录')
+  await expect(page.locator('main h1')).toContainText('指标目录')
 })
 
 test('login shows emblem and allows password visibility toggle', async ({ page }) => {
@@ -54,4 +56,42 @@ test('login shows emblem and allows password visibility toggle', async ({ page }
   await expect(page.locator('#submit')).toBeEnabled()
   await page.getByRole('button', { name: '显示密码' }).click()
   await expect(page.locator('#password')).toHaveAttribute('type', 'text')
+})
+
+test('task popup keeps filter geometry stable and topic selectors share a centered arrow', async ({ page }) => {
+  await page.goto('/?metadata=api')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('运维中心').click()
+  const task = page.getByPlaceholder('搜索任务名称或目标表')
+  await expect(task).toBeVisible()
+  const controls = page.locator('.record-filters input, .record-filters select')
+  const measure = () => controls.evaluateAll(nodes => nodes.map(n => {
+    const {top, height, width} = n.getBoundingClientRect()
+    return [top, height, width]
+  }))
+  for (const width of [1440, 960, 390]) {
+    await page.setViewportSize({width, height: 920})
+    const before = await measure()
+    expect(before.every(([,height]) => height === 40)).toBeTruthy()
+    await task.click()
+    await expect(button('全部任务')).toBeVisible()
+    expect(await measure()).toEqual(before)
+    await task.press('Escape')
+    await expect(button('全部任务')).toBeHidden()
+  }
+  await page.setViewportSize({width:1440,height:920})
+  await task.click()
+  await page.locator('.record-filters').getByPlaceholder('Job 名称或目标表').click()
+  await expect(button('全部任务')).toBeHidden()
+  await button('指标中心').click()
+  await button('指标管理').click()
+  const filter = page.getByLabel('筛选主题域')
+  await expect(filter).toHaveCSS('height','40px')
+  await expect(filter).toHaveCSS('background-position-y','50%')
+  await button('＋ 新增指标').click()
+  const picker = button('选择主题域')
+  await expect(picker).toHaveCSS('background-position-y','50%')
+  await expect(picker).toHaveCSS('height','40px')
+  await picker.click()
+  await expect(page.getByLabel('主题域排序')).toHaveCSS('background-position-y','50%')
 })

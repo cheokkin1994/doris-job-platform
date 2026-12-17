@@ -25,6 +25,7 @@ public class PlatformStore {
     public PlatformStore(JdbcTemplate db, ObjectMapper mapper, TransactionTemplate transactions) { this.db=db;this.mapper=mapper;this.transactions=transactions;
         boolean h2=Boolean.TRUE.equals(db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)c->c.getMetaData().getDatabaseProductName().equals("H2")));
         if(h2){db.execute("CREATE ALIAS IF NOT EXISTS JSON_EXTRACT FOR 'com.dorisjobs.BrowseController.extract'");db.execute("CREATE ALIAS IF NOT EXISTS JSON_UNQUOTE FOR 'com.dorisjobs.BrowseController.unquote'");}
+        if (!h2) return;
         boolean indexedOwner=Boolean.TRUE.equals(db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)c->{try(var rs=c.getMetaData().getColumns(c.getCatalog(),null,"operation_request","platform_job_id")){return rs.next();}}));
         if(!indexedOwner)db.execute("ALTER TABLE operation_request ADD COLUMN platform_job_id VARCHAR(64) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(request_payload,'$.jobId')))"+(h2?"":" STORED"));
     }
@@ -72,27 +73,57 @@ public class PlatformStore {
         },day);
     }
     /** 读取平台标签定义并按名称排序。 */
-    public List<Tag> tags(){return db.query("SELECT * FROM tag_definition ORDER BY tag_name",(r,n)->new Tag(r.getString("tag_id"),r.getString("tag_name"),r.getBoolean("enabled")));}
-    /** 校验标签名称和唯一性，在事务中新增或更新标签。 */
-    public synchronized Tag saveTag(String id,String name,boolean enabled){return tx(()->{
+    public List<Tag> tags(){return db.query("SELECT * FROM tag_definition ORDER BY tag_name",(r,n)->readTag(r));}
+    private static Tag readTag(ResultSet r) throws SQLException {
+        return new Tag(r.getString("tag_id"),r.getString("tag_name"),r.getBoolean("enabled"),
+                TagScope.valueOf(r.getString("tag_scope")));
+    }
+
+    public List<TagInfo> tagInfo() {
+        return db.query("""
+                SELECT t.*,
+                    (SELECT COUNT(*) FROM job_tag j WHERE j.tag_id=t.tag_id) job_count,
+                    (SELECT COUNT(DISTINCT m.metric_id) FROM
+                        (SELECT metric_id,tag_id FROM metric_tag UNION ALL SELECT metric_id,tag_id FROM metric_live_tag) m
+                        WHERE m.tag_id=t.tag_id) metric_count
+                FROM tag_definition t ORDER BY t.tag_name
+                """,(r,i)->{
+            Tag tag=readTag(r);
+            return new TagInfo(tag.id(),tag.name(),tag.enabled(),tag.scope(),r.getLong("job_count"),r.getLong("metric_count"));
+        });
+    }
+
+    public Tag saveTag(String id,String name,boolean enabled) { return saveTag(id,name,enabled,null); }
+
+    /** 未指定范围时，新标签默认通用，已有标签保留范围。 */
+    public synchronized Tag saveTag(String id,String name,boolean enabled,TagScope scope){return tx(()->{
         require(name!=null&&!name.isBlank()&&name.trim().length()<=40,"标签名称必填，最多 40 字");
         String finalName=name.trim();
         require(tags().stream().noneMatch(t->!t.id().equals(id)&&t.name().equalsIgnoreCase(finalName)),"标签名称重复");
-        if(id==null){long key=insert("INSERT INTO tag_definition(tag_name,enabled) VALUES(?,?)",finalName,enabled);return new Tag(""+key,finalName,enabled);}
-        require(db.update("UPDATE tag_definition SET tag_name=?,enabled=? WHERE tag_id=?",finalName,enabled,id)==1,"标签不存在");
-        return new Tag(id,finalName,enabled);
+        if(id==null){
+            var target=scope==null?TagScope.COMMON:scope;
+            long key=insert("INSERT INTO tag_definition(tag_name,enabled,tag_scope) VALUES(?,?,?)",finalName,enabled,target.name());
+            return new Tag(""+key,finalName,enabled,target);
+        }
+        require(db.update("UPDATE tag_definition SET tag_name=?,enabled=?,tag_scope=COALESCE(?,tag_scope) WHERE tag_id=?",
+                finalName,enabled,scope==null?null:scope.name(),id)==1,"标签不存在");
+        return db.queryForObject("SELECT * FROM tag_definition WHERE tag_id=?",(r,i)->readTag(r),id);
     });}
     /** 删除标签及当前 Job 引用，保留历史记录中的标签快照。 */
     public synchronized void deleteTag(String id){tx(()->{
+        require(!db.queryForList("SELECT tag_id FROM tag_definition WHERE tag_id=? FOR UPDATE",id).isEmpty(),"标签不存在");
+        require(db.queryForList("SELECT metric_id FROM metric_tag WHERE tag_id=? UNION SELECT metric_id FROM metric_live_tag WHERE tag_id=? LIMIT 1",id,id).isEmpty(),
+                "标签已被指标引用，请先解除引用或停用标签");
         db.update("DELETE FROM job_tag WHERE tag_id=?",id);require(db.update("DELETE FROM tag_definition WHERE tag_id=?",id)==1,"标签不存在");return null;
     });}
     /** 读取 Job 当前关联的标签，不代表历史版本的标签。 */
-    public List<Tag> currentTags(String jobId){return db.query("SELECT t.* FROM tag_definition t JOIN job_tag j ON j.tag_id=t.tag_id WHERE j.job_id=? ORDER BY tag_name",(r,n)->new Tag(r.getString("tag_id"),r.getString("tag_name"),r.getBoolean("enabled")),jobId);}
+    public List<Tag> currentTags(String jobId){return db.query("SELECT t.* FROM tag_definition t JOIN job_tag j ON j.tag_id=t.tag_id WHERE j.job_id=? ORDER BY tag_name",(r,n)->readTag(r),jobId);}
     /** 解析所选标签并检查可用性；停用标签只允许保留原关联。 */
     public List<Tag> checkedTags(String jobId,List<String> ids){
         List<Tag> available=tags(),old=jobId==null?List.of():currentTags(jobId); List<Tag> selected=new ArrayList<>();
         for(String id:new LinkedHashSet<>(ids)){
             Tag t=available.stream().filter(a->a.id().equals(id)).findFirst().orElseThrow(()->new IllegalArgumentException("标签已删除，请重新选择"));
+            require(t.scope()!=TagScope.METRIC || old.stream().anyMatch(a->a.id().equals(id)),"指标专属标签不能新增到 Job");
             require(t.enabled()||old.stream().anyMatch(a->a.id().equals(id)),"停用标签不能新增关联");selected.add(t);
         }
         return selected;

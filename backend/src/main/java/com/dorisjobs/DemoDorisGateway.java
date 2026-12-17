@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(name="platform.mode",havingValue="demo",matchIfMissing=true)
-public class DemoDorisGateway implements DorisGateway {
+public class DemoDorisGateway implements DorisGateway, DatasetSource.Reader {
+    @Override public Connection openDatasetReader() throws SQLException { return DriverManager.getConnection(url); }
     private final Map<String,TableInfo> createdTables=new ConcurrentHashMap<>();
     private final Map<String,NativeJob> jobs=new ConcurrentHashMap<>();
     private final Map<String,Statement> queries=new ConcurrentHashMap<>();
@@ -25,6 +26,11 @@ public class DemoDorisGateway implements DorisGateway {
         this.config=config;
         try(Connection c=DriverManager.getConnection(url);Statement s=c.createStatement()){
             s.execute("CREATE SCHEMA ods");s.execute("CREATE SCHEMA dws");s.execute("CREATE SCHEMA dws_test");
+            s.execute("CREATE SCHEMA ads");
+            s.execute("CREATE TABLE ads.research_output(dt DATE,faculty VARCHAR(100),papers BIGINT)");
+            s.execute("COMMENT ON COLUMN ads.research_output.papers IS '论文数量'");
+            s.execute("INSERT INTO ads.research_output VALUES (DATE '2026-06-29','商学院',12),"
+                    + "(DATE '2026-06-30','商学院',13),(DATE '2026-06-30','医学院',21)");
             s.execute("CREATE TABLE ods.business_events(biz_date DATE,business_code VARCHAR(40),amount DECIMAL(28,2))");
             s.execute("CREATE TABLE dws.daily_summary(biz_date DATE,business_code VARCHAR(40),event_count BIGINT,amount DECIMAL(28,2))");
             s.execute("CREATE TABLE dws_test.daily_summary AS SELECT * FROM dws.daily_summary WHERE 1=0");

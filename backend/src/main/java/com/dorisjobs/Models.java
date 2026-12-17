@@ -17,7 +17,11 @@ public final class Models {
         /** 未填写业务日期字段时使用 dt。 */
         public Draft { if(dateColumn==null||dateColumn.isBlank())dateColumn="dt"; }
     }
-    public record Tag(String id, String name, boolean enabled) {}
+    public enum TagScope { COMMON, JOB, METRIC }
+    public record Tag(String id, String name, boolean enabled, TagScope scope) {
+        public Tag { if (scope == null) scope = TagScope.COMMON; }
+    }
+    public record TagInfo(String id, String name, boolean enabled, TagScope scope, long jobCount, long metricCount) {}
     public record QueryResult(List<String> columns, List<List<Object>> rows, long elapsedMs, boolean truncated,
                               String executedAt, boolean demo) {}
     public record TableInfo(String name, List<String> columns) {}

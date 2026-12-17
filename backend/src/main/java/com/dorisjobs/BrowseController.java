@@ -14,10 +14,11 @@ import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializat
 public class BrowseController {
     private final JdbcTemplate db; private final PlatformStore store;private final DorisGateway doris;
     public BrowseController(JdbcTemplate db,PlatformStore store,DorisGateway doris){this.db=db;this.store=store;this.doris=doris;
+        Boolean h2=db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)c->c.getMetaData().getDatabaseProductName().equals("H2"));
+        if(Boolean.TRUE.equals(h2)){
         db.execute("CREATE TABLE IF NOT EXISTS overview_job_detail(snapshot_id BIGINT NOT NULL,ordinal_no INT NOT NULL,job_id VARCHAR(64),name VARCHAR(256),target VARCHAR(576),status VARCHAR(40),has_data VARCHAR(16),row_json LONGTEXT NOT NULL,PRIMARY KEY(snapshot_id,ordinal_no))");
         db.execute("CREATE TABLE IF NOT EXISTS job_runtime_state(native_id BIGINT NOT NULL PRIMARY KEY,status VARCHAR(40) NOT NULL,checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
-        Boolean h2=db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)c->c.getMetaData().getDatabaseProductName().equals("H2"));
-        if(Boolean.TRUE.equals(h2)){db.execute("CREATE ALIAS IF NOT EXISTS JSON_REMOVE FOR 'com.dorisjobs.BrowseController.remove'");db.execute("CREATE ALIAS IF NOT EXISTS JSON_EXTRACT FOR 'com.dorisjobs.BrowseController.extract'");db.execute("CREATE ALIAS IF NOT EXISTS JSON_UNQUOTE FOR 'com.dorisjobs.BrowseController.unquote'");}
+        db.execute("CREATE ALIAS IF NOT EXISTS JSON_REMOVE FOR 'com.dorisjobs.BrowseController.remove'");db.execute("CREATE ALIAS IF NOT EXISTS JSON_EXTRACT FOR 'com.dorisjobs.BrowseController.extract'");db.execute("CREATE ALIAS IF NOT EXISTS JSON_UNQUOTE FOR 'com.dorisjobs.BrowseController.unquote'");}
     }
     public static String remove(String text,String path){try{var node=new ObjectMapper().readTree(text);((com.fasterxml.jackson.databind.node.ObjectNode)node).remove(path.substring(2));return node.toString();}catch(Exception e){throw new IllegalArgumentException("载荷无效",e);}}
     public static String unquote(String s){return s;}
@@ -58,8 +59,8 @@ public class BrowseController {
         if(!items.isEmpty()){
             var ids=items.stream().map(row->row.get("id").toString()).toList();
             String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
-            db.query("SELECT jt.job_id,t.tag_id,t.tag_name,t.enabled FROM job_tag jt JOIN tag_definition t ON t.tag_id=jt.tag_id WHERE jt.job_id IN ("+placeholders+") ORDER BY t.tag_name",
-                (org.springframework.jdbc.core.RowCallbackHandler)r->tags.computeIfAbsent(r.getString(1),k->new ArrayList<>()).add(new Tag(r.getString(2),r.getString(3),r.getBoolean(4))),ids.toArray());
+            db.query("SELECT jt.job_id,t.tag_id,t.tag_name,t.enabled,t.tag_scope FROM job_tag jt JOIN tag_definition t ON t.tag_id=jt.tag_id WHERE jt.job_id IN ("+placeholders+") ORDER BY t.tag_name",
+                (org.springframework.jdbc.core.RowCallbackHandler)r->tags.computeIfAbsent(r.getString(1),k->new ArrayList<>()).add(new Tag(r.getString(2),r.getString(3),r.getBoolean(4),TagScope.valueOf(r.getString(5)))),ids.toArray());
             db.query("SELECT platform_job_id,request_id,operation_type,status FROM operation_request WHERE platform_job_id IN ("+placeholders+") AND status IN ('QUEUED','RUNNING','PENDING_CONFIRMATION') AND operation_type IN ('PAUSE','RESUME','DELETE') ORDER BY request_id DESC",
                 (org.springframework.jdbc.core.RowCallbackHandler)r->pendingActions.putIfAbsent(r.getString(1),Map.of("id",r.getString(2),"type",r.getString(3),"status",r.getString(4))),ids.toArray());
         }

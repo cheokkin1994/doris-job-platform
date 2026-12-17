@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(name="platform.mode", havingValue="prod")
-public class JdbcDorisGateway implements DorisGateway {
+public class JdbcDorisGateway implements DorisGateway, DatasetSource.Reader {
+    @Override public Connection openDatasetReader() throws SQLException { return connect(true); }
     private final PlatformConfig config;
     private final SqlPolicy policy;
     private volatile ZoneId taskTimeZone;

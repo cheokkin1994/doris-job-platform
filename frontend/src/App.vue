@@ -1,6 +1,10 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, loadSession, requestKey } from './api'
+import MetricDraftManager from './metrics/MetricDraftManager.vue'
+import DatasetManager from './metrics/DatasetManager.vue'
+import DomainManager from './metrics/DomainManager.vue'
+import MetricCenter from './metrics/MetricCenter.vue'
 import PlatformShell from './components/PlatformShell.vue'
 import RemoteJobSelect from './components/RemoteJobSelect.vue'
 import PageControls from './components/PageControls.vue'
@@ -11,8 +15,11 @@ import DailyOverview from './components/DailyOverview.vue'
 import BackfillWorkspace from './components/BackfillWorkspace.vue'
 import { platformTime, matchesRange, newestFirst } from './time'
 
+// Explicit API acceptance mode uses the isolated demo database, never browser samples.
+const metadataApi = new URLSearchParams(globalThis.location?.search).get('metadata') === 'api'
+const metricViews = ['catalog', 'metrics', 'domains', 'datasets']
 const planned = {
-  schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
+  custom: '自定义任务', schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
   assets: '数据目录', datasets: '数据集管理', lineage: '数据血缘',
 }
 const titles = { ...planned, overview: '本日概览', jobs: 'Job 管理', editor: '编辑 Job', query: 'SQL 查询', backfill: '历史回填', releases: '发布记录', runs: '运行记录', backfillRuns: '回填记录', audit: '操作记录', tags: '标签管理', history: '版本历史' }
@@ -25,6 +32,9 @@ const f = reactive({ search: '', target: '', tag: '', status: '', date: '', orde
 const recordDay = platformTime(new Date().toISOString()).slice(0,10)
 const rf = reactive({ search: '', tag: '', status: '', start: recordDay+'T00:00', end: recordDay+'T23:59', job: '', type: '' })
 const releaseFilter = reactive({ search: '', tag: '', start: '', end: '', status: '' })
+const tagScopes = { COMMON: '通用', METRIC: '指标专属', JOB: 'Job 专属' }
+const scopeEdits = reactive({}), newScope = ref('COMMON'), scopeFilter = ref('')
+const jobTagAvailable = tag => tag.enabled && tag.scope !== 'METRIC'
 const tagSearch = ref(''), newTag = ref(''), tagEdits = reactive({}), tagPick = ref('')
 const confirmDialog = ref(null)
 const jobActions = reactive({})
@@ -64,9 +74,9 @@ const filteredJobs = computed(() => jobs.value)
 /** 只取得编辑表单当前勾选的标签。 */
 const selectedTags = computed(() => tags.value.filter(t => draft.tagIds.includes(t.id)))
 /** 按输入搜索可新增关联的启用标签，排除已选项。 */
-const tagChoices = computed(() => tagPick.value.trim() ? tags.value.filter(t => t.enabled && !draft.tagIds.includes(t.id) && textMatch(t.name, tagPick.value)) : [])
+const tagChoices = computed(() => tagPick.value.trim() ? tags.value.filter(t => jobTagAvailable(t) && !draft.tagIds.includes(t.id) && textMatch(t.name, tagPick.value)) : [])
 /** 按名称筛选标签管理列表。 */
-const filteredTags = computed(() => tags.value.filter(t => textMatch(t.name, tagSearch.value)))
+const filteredTags = computed(() => tags.value.filter(t => (!scopeFilter.value || t.scope === scopeFilter.value) && textMatch(t.name, tagSearch.value)))
 /** 按 Job 名称和表名筛选标签引用弹窗。 */
 const refMatches = computed(() => tagRefs.value.filter(j => textMatch(j.name + ' ' + j.target, refSearch.value)))
 /** 仅展示发布和回滚记录，应用搜索条件并按时间倒序排列。 */
@@ -117,14 +127,20 @@ async function retryBackfillDates(op, dates) { await act(async () => { await api
 /** 汇总各日期状态的数量，生成明细摘要。 */
 function countSteps(op) { const all = op.payload.steps || []; return ['SUCCEEDED', 'FAILED', 'RUNNING', 'QUEUED', 'STOPPED'].map(status => `${statusText(status)} ${details(op).counts?.[status] ?? all.filter(s => s.status === status).length}`).join(' · ') }
 /** 切换功能页并清理提示；记录页进入时同步运行数据。 */
-function navigate(next) { view.value = next; error.value = ''; notice.value = ''; paging.page=1; if (['jobs','releases','runs','backfillRuns','audit','history'].includes(next)) refresh().catch(e=>error.value=e.message) }
+const trialMetricId = ref('')
+function navigate(next, metricId = '') { trialMetricId.value = metricId; view.value = next; error.value = ''; notice.value = ''; paging.page=1; if (['jobs','releases','runs','backfillRuns','audit','history','tags'].includes(next)) refresh().catch(e=>error.value=e.message) }
 /** 统一串行处理页面操作、忙碌状态和错误提示。 */
 async function act(work) { if (busy.value) return; busy.value = true; error.value = ''; try { return await work() } catch (e) { error.value = e.message } finally { busy.value = false } }
 /** 并行读取 Job、标签及运行记录，保留远端查询失败的提示。 */
 async function refresh(reload = false) {
   const generation=++browseGeneration
-  const tagData=await api('/tags');tags.value=tagData
-  for(const tag of tagData) if(!(tag.id in tagEdits))tagEdits[tag.id]=tag.name
+  const tagData = await api('/tags')
+  if (generation !== browseGeneration || disposed) return
+  tags.value = tagData
+  for (const tag of tagData) {
+    tagEdits[tag.id] ??= tag.name
+    scopeEdits[tag.id] ??= tag.scope || 'COMMON'
+  }
   const params=new URLSearchParams({page:paging.page,size:paging.size})
   let result
   if(view.value==='jobs') {
@@ -163,7 +179,17 @@ async function refresh(reload = false) {
 }
 function changePage(page){paging.page=page;refresh().catch(e=>error.value=e.message)}
 watch(()=>JSON.stringify([f,rf,releaseFilter]),()=>{clearTimeout(browseTimer);browseTimer=setTimeout(()=>{paging.page=1;refresh().catch(e=>error.value=e.message)},300)})
-async function loadDates(op,page=1){const filter=details(op);const result=await api(`/browse/backfill/${op.id}/dates?`+new URLSearchParams({page,status:filter.status,date:filter.date}));op.payload.steps=result.items;filter.page=page;filter.total=result.total;filter.counts=result.counts}
+async function loadDates(op, page = 1) {
+  // 示例的完整明细随操作返回，由 matchingSteps 在本地筛选。
+  if (op.payload.example || op.payload.demoRetryExample) return
+  const filter = details(op)
+  const params = new URLSearchParams({ page, status: filter.status, date: filter.date })
+  const result = await api(`/browse/backfill/${op.id}/dates?` + params)
+  op.payload.steps = result.items
+  filter.page = page
+  filter.total = result.total
+  filter.counts = result.counts
+}
 async function openRecord(event,op){
   if(event.currentTarget.open&&!op.loaded)await loadRecord(op)
 }
@@ -202,7 +228,7 @@ async function openEditor(job = null, source = null) {
   const value = version ? JSON.parse(JSON.stringify(version.definition)) : defaults()
   value.description = job?.description || ''; savedDescription.value = value.description
   value.jobId = job?.id || null; value.baseVersion = job?.version || 0; value.name = source ? value.name : (job?.name || value.name)
-  value.tagIds = source ? (source.tags || []).filter(t => tags.value.some(current => current.id === t.id && (current.enabled || job.tags.some(old => old.id === t.id)))).map(t => t.id) : (job?.tags || []).map(t => t.id)
+  value.tagIds = source ? (source.tags || []).filter(t => tags.value.some(current => current.id === t.id && (jobTagAvailable(current) || job.tags.some(old => old.id === t.id)))).map(t => t.id) : (job?.tags || []).map(t => t.id)
   value.rollbackFrom = source ? source.number : null; value.publishNote = ''; value.schedule = { at: '', starts: '', ends: '', ...value.schedule }
   for (const key of ['at', 'starts', 'ends']) value.schedule[key] = value.schedule[key]?.replace(' ', 'T') || ''
   if (!source && value.schedule.type === 'EVERY' && value.schedule.starts && new Date(value.schedule.starts + '+08:00').getTime() <= Date.now()) value.schedule.starts = ''
@@ -300,7 +326,24 @@ async function backfillsSubmitted(result) { await act(async () => {
   notice.value = `已提交 ${result.length} 个 Job 的回填，各 Job 独立记录结果。`
 }) }
 /** 新增标签或保存名称，完成后更新标签列表。 */
-async function saveTag(tag) { await act(async () => { await api(tag ? `/tags/${tag.id}` : '/tags', { method: tag ? 'PUT' : 'POST', body: { name: tag ? tagEdits[tag.id] : newTag.value, enabled: tag ? tag.enabled : true } }); newTag.value = ''; await refresh() }) }
+async function saveTag(tag) {
+  await act(async () => {
+    const saved = await api(tag ? `/tags/${tag.id}` : '/tags', {
+      method: tag ? 'PUT' : 'POST',
+      body: {
+        name: tag ? tagEdits[tag.id] : newTag.value,
+        scope: tag ? scopeEdits[tag.id] : newScope.value,
+        enabled: tag ? tag.enabled : true,
+      },
+    })
+    if (tag) tagEdits[tag.id] = saved.name
+    else {
+      newTag.value = ''
+      newScope.value = 'COMMON'
+    }
+    await refresh()
+  })
+}
 /** 切换标签启停状态，已有引用的处理由后端约束。 */
 async function toggleTag(tag) { await act(async () => { await api(`/tags/${tag.id}`, { method: 'PUT', body: { name: tag.name, enabled: !tag.enabled } }); await refresh() }) }
 /** 读取当前引用数量，展示确认后删除标签及当前关联。 */
@@ -326,7 +369,24 @@ async function stopOperation(op) { await opAction(op, 'stop') }
 /** 调用操作进度管理接口，再刷新页面记录。 */
 async function opAction(op, action) { await act(async () => { await api(`/operations/${op.id}/${action}`, { method: 'POST' }); await refresh() }) }
 /** 加载会话及初始业务数据；未登录时跳转平台登录页。 */
-async function init() { loading.value = true; error.value = ''; try { session.value = await loadSession(); querySql.value = session.value.sampleSql; await refresh(); await loadTables() } catch (e) { if (e.status === 401) { window.location.assign('/login.html'); return }; error.value = e.message } finally { loading.value = false } }
+function openDemoView() {
+  const page = location.hash === '#trial' ? 'catalog' : location.hash.slice(1)
+  if (session.value?.mode === 'demo' && [...metricViews, 'custom', 'schedule'].includes(page)) navigate(page)
+}
+async function init() {
+  loading.value = true
+  error.value = ''
+  try {
+    session.value = await loadSession()
+    querySql.value = session.value.sampleSql
+    await refresh()
+    await loadTables()
+    openDemoView()
+  } catch (e) {
+    if (e.status === 401) { window.location.assign('/login.html'); return }
+    error.value = e.message
+  } finally { loading.value = false }
+}
 
 /** 回填记录每 10 秒加载进度，其他页面保留原有刷新频率。 */
 function startProgressPolling() {
@@ -349,9 +409,9 @@ function startProgressPolling() {
 }
 watch(view, () => { if (timer) startProgressPolling() })
 /** 组件挂载后加载初始数据，并按需要建立进度跟踪。 */
-onMounted(async () => { await init(); if (!disposed) startProgressPolling() })
+onMounted(async () => { window.addEventListener('hashchange', openDemoView); await init(); if (!disposed) startProgressPolling() })
 /** 组件销毁时清理轮询或待确认回调，避免遗留异步工作。 */
-onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTimer) })
+onUnmounted(() => { window.removeEventListener('hashchange', openDemoView); disposed = true; clearInterval(timer); clearTimeout(browseTimer) })
 </script>
 
 <template>
@@ -363,7 +423,13 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTi
         <p v-if="loading" class="empty">正在连接平台服务…</p>
         <section v-else-if="!session" class="panel pad"><h1>后端尚未连接</h1><p>请确认后端服务已经启动。</p><button @click="init">重新连接</button></section>
         <template v-else>
-          <section v-if="planned[view]" class="panel placeholder">
+          <DatasetManager v-if="view === 'datasets' && (session.mode === 'prod' || metadataApi)" :demo="session.mode === 'demo'" />
+          <MetricDraftManager v-else-if="['metrics','catalog'].includes(view) && (session.mode === 'prod' || metadataApi)" :key="view" :directory="view==='catalog'"
+            :trial-id="trialMetricId" @draft-trial="id => navigate('metrics', id)" />
+          <DomainManager v-else-if="view === 'domains' && (session.mode === 'prod' || metadataApi)" />
+          <MetricCenter v-else-if="session.mode === 'demo' && metricViews.includes(view)"
+            :key="view" :view="view" :tags="tags" :title="titles[view]" @navigate="navigate" />
+          <section v-else-if="planned[view] && !['custom', 'schedule'].includes(view)" class="panel placeholder">
             <h1>{{ titles[view] }}</h1>
             <p>功能暂未开放</p>
           </section>
@@ -393,19 +459,58 @@ onUnmounted(() => { disposed = true; clearInterval(timer); clearTimeout(browseTi
 
           <section v-if="view === 'releases'"><div class="hero"><div><h1>发布记录</h1><p>查询版本发布和历史回滚结果 · UTC+8 · 时间倒序</p></div></div><div class="panel pad filters"><label>搜索发布信息<input v-model="releaseFilter.search" type="search" placeholder="Job、目标表、版本或备注"></label><label>标签<input v-model="releaseFilter.tag" list="tag-options"></label><label>开始时间（UTC+8）<input v-model="releaseFilter.start" type="datetime-local" step="60"></label><label>结束时间（包含该分钟）<input v-model="releaseFilter.end" type="datetime-local" step="60"></label><label>状态<select v-model="releaseFilter.status"><option value="">全部状态</option><option v-for="s in ['SUCCEEDED','FAILED','PENDING_CONFIRMATION','RUNNING','QUEUED']" :key="s" :value="s">{{ statusText(s) }}</option></select></label></div><p v-if="rangeError" role="alert" class="error">{{ rangeError }}</p><div class="stack"><article v-for="op in releases" :key="op.id" class="panel pad"><div class="section-head"><h2>{{ op.name }} · {{ op.version ? 'v' + op.version : '未生成正式版本' }}</h2><span class="badge" :class="op.status === 'SUCCEEDED' ? 'green' : 'neutral'">{{ statusText(op.status) }}</span></div><p class="muted">{{ op.target }} · {{ time(op.createdAt) }} · 请求 {{ op.id }}</p><p v-if="op.payload.rollbackFrom">回滚来源：v{{ op.payload.rollbackFrom }}</p><div class="tags"><span v-for="tag in op.tags" :key="tag.id" class="badge violet">{{ tag.name }}</span></div><p v-if="op.payload.publishNote">发布备注：{{ op.payload.publishNote }}</p><p v-if="op.error" class="error">{{ op.error }}</p><details @toggle="openRecord($event, op)"><summary>版本 SQL</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><template v-if="op.loaded"><pre>{{ op.payload.ddl }}</pre></template></details><div class="actions spaced"><button @click="openHistory({id:op.jobId})">版本历史</button><button v-if="op.status === 'PENDING_CONFIRMATION'" :disabled="busy" @click="opAction(op, 'reconcile')">确认远端结果</button></div></article><p v-if="!releases.length" class="panel empty">没有符合条件的发布记录。</p></div></section>
 
-          <section v-if="['runs', 'backfillRuns', 'audit'].includes(view)"><div class="hero"><div><h1>{{ titles[view] }}</h1><p>{{ recordDescription }} · 时间倒序</p></div><div class="actions"><button v-if="view === 'backfillRuns'" :disabled="busy" @click="startBulkToday">批量回填本日任务</button><button v-if="session.mode === 'demo' && view === 'backfillRuns'" :disabled="busy" @click="createRetryExample">创建失败重试演示</button><button :disabled="busy" @click="act(() => refresh(true))">加载</button></div></div><div class="panel pad filters"><label>搜索<input v-model="rf.search" type="search" placeholder="Job 名称或目标表"></label><RemoteJobSelect v-model="rf.job" /><label>标签<input v-model="rf.tag" list="tag-options"></label><label>类型<select v-model="rf.type"><option value="">全部类型</option><option v-for="(label, type) in recordTypes" :key="type" :value="type">{{ label }}</option></select></label><label>执行结果<select v-model="rf.status"><option value="">全部结果</option><option v-for="s in ['SUCCEEDED','FAILED','PENDING_CONFIRMATION','RUNNING','QUEUED','STOPPED']" :key="s" :value="s">{{ statusText(s) }}</option></select></label><label>开始时间（UTC+8）<input v-model="rf.start" type="datetime-local" step="60"></label><label>结束时间（包含该分钟）<input v-model="rf.end" type="datetime-local" step="60"></label></div><p v-if="rangeError" role="alert" class="error">{{ rangeError }}</p><div class="stack"><article v-for="op in runRows" :key="op.id" class="panel pad"><div class="section-head"><h2>{{ op.name }} · {{ op.type === 'DELETE' && op.payload.draftOnly ? '删除草稿' : recordTypes[op.type] }}</h2><span class="badge" :class="statusColor(displayStatus(op))">{{ statusText(displayStatus(op)) }}</span></div><p class="muted">{{ op.target }} · {{ time(op.createdAt) }} · {{ op.version ? 'v' + op.version + ' · ' : '' }}请求 {{ op.id }}</p><p v-if="op.type === 'DELETE'" class="muted">{{ op.payload.draftOnly ? '删除的是尚未发布的平台草稿，未调用 Doris；历史配置保留。' : '删除的是 Doris Job 调度，不删除业务表、数据或平台历史版本。' }}</p><p v-if="op.type === 'TAG_UPDATE'" class="muted">仅更新平台标签，未修改 Doris 调度。</p><p v-if="op.payload.example" class="muted">示例数据，非真实 Doris 执行记录</p><p v-if="op.payload.demoRetryExample" class="muted">可操作的本地演示：已准备两个失败日期，重试仅写入本地示例库，不连接 Doris。展开下方日期明细即可单独或批量重试。</p><div class="tags"><span v-for="tag in op.tags" :key="tag.id" class="badge violet">{{ tag.name }}</span></div><p v-if="op.error" class="error">{{ op.error }}</p><details v-if="op.type === 'BACKFILL'" @toggle="openRecord($event, op)"><summary>日期明细与完整执行日志</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><template v-if="op.loaded"><div class="actions spaced"><button :disabled="busy" @click="reloadOperation(op)">重载</button></div><details v-if="op.payload.tableCreates?.length"><summary>测试表准备 SQL</summary><pre>{{ op.payload.tableCreates.join('\n') }}</pre></details><p v-if="op.payload.groupId" class="muted">多 Job 回填批次：{{ op.payload.groupId }}</p><p v-if="op.payload.backfill" class="muted">{{ op.payload.backfill.mode === 'BATCH' ? `每批 ${op.payload.backfill.batchSize || 10} 天` : '按日顺序执行' }}<span v-if="op.payload.stopRequested"> · 已停止后续下发，已下发日期按 Doris 结果更新</span></p><p v-if="op.payload.refreshError" class="error">{{ op.payload.refreshError }}</p><p v-if="op.payload.resumeError" class="error">调度恢复失败：{{ op.payload.resumeError }}</p><p class="muted">{{ countSteps(op) }}</p><div v-if="canRetry(op)" class="actions spaced"><button :disabled="busy" @click="selectFailedDates(op)">选择本页失败日期</button><button class="primary" :disabled="busy || !retrySelection(op).dates.length" @click="retryBackfillDates(op, retrySelection(op).dates)">批量重试（{{ retrySelection(op).dates.length }}）</button><button :disabled="busy || !retrySelection(op).dates.length" @click="retrySelection(op).dates = []">清空选择</button></div><div class="fields"><label>执行状态<select v-model="details(op).status" @change="loadDates(op)"><option value="">全部状态</option><option v-for="s in ['SUCCEEDED','FAILED','RUNNING','QUEUED','STOPPED']" :key="s" :value="s">{{ statusText(s) }}</option></select></label><label>搜索调度／业务日期<input v-model="details(op).date" @change="loadDates(op)" type="search" placeholder="例如 2026-11、11-18"></label></div><div class="stack"><div v-for="step in matchingSteps(op)" :key="step.date" class="step panel pad"><div class="section-head"><h3>{{ step.date }}</h3><span class="badge" :class="statusColor(step.status)">{{ statusText(step.status) }}</span></div><div v-if="step.status === 'FAILED' && !op.payload.example" class="actions spaced"><label class="check"><input v-model="retrySelection(op).dates" type="checkbox" :value="step.date" :disabled="busy || !canRetry(op)" :aria-label="`选择重试 ${step.date}`">选择此日期</label><button :disabled="busy || !canRetry(op)" @click="retryBackfillDates(op, [step.date])">重试这一天</button></div><p class="muted">分区 {{ step.partition }} · Label {{ step.label }} · 尝试 {{ step.attempt }}</p><details :open="step.status === 'FAILED'"><summary>{{ step.error ? '完整失败日志与 SQL' : '实际提交 SQL' }}</summary><pre v-if="step.error">{{ step.error }}
+          <section v-if="['runs', 'backfillRuns', 'audit'].includes(view)"><div class="hero"><div><h1>{{ titles[view] }}</h1><p>{{ recordDescription }} · 时间倒序</p></div><div class="actions"><button v-if="view === 'backfillRuns'" :disabled="busy" @click="startBulkToday">批量回填本日任务</button><button v-if="session.mode === 'demo' && view === 'backfillRuns'" :disabled="busy" @click="createRetryExample">创建失败重试演示</button><button :disabled="busy" @click="act(() => refresh(true))">加载</button></div></div><div class="panel pad filters record-filters"><label>搜索<input v-model="rf.search" type="search" placeholder="Job 名称或目标表"></label><RemoteJobSelect v-model="rf.job" /><label>标签<input v-model="rf.tag" list="tag-options"></label><label>类型<select v-model="rf.type"><option value="">全部类型</option><option v-for="(label, type) in recordTypes" :key="type" :value="type">{{ label }}</option></select></label><label>执行结果<select v-model="rf.status"><option value="">全部结果</option><option v-for="s in ['SUCCEEDED','FAILED','PENDING_CONFIRMATION','RUNNING','QUEUED','STOPPED']" :key="s" :value="s">{{ statusText(s) }}</option></select></label><label>开始时间（UTC+8）<input v-model="rf.start" type="datetime-local" step="60"></label><label>结束时间（包含该分钟）<input v-model="rf.end" type="datetime-local" step="60"></label></div><p v-if="rangeError" role="alert" class="error">{{ rangeError }}</p><div class="stack"><article v-for="op in runRows" :key="op.id" class="panel pad"><div class="section-head"><h2>{{ op.name }} · {{ op.type === 'DELETE' && op.payload.draftOnly ? '删除草稿' : recordTypes[op.type] }}</h2><span class="badge" :class="statusColor(displayStatus(op))">{{ statusText(displayStatus(op)) }}</span></div><p class="muted">{{ op.target }} · {{ time(op.createdAt) }} · {{ op.version ? 'v' + op.version + ' · ' : '' }}请求 {{ op.id }}</p><p v-if="op.type === 'DELETE'" class="muted">{{ op.payload.draftOnly ? '删除的是尚未发布的平台草稿，未调用 Doris；历史配置保留。' : '删除的是 Doris Job 调度，不删除业务表、数据或平台历史版本。' }}</p><p v-if="op.type === 'TAG_UPDATE'" class="muted">仅更新平台标签，未修改 Doris 调度。</p><p v-if="op.payload.example" class="muted">示例数据，非真实 Doris 执行记录</p><p v-if="op.payload.demoRetryExample" class="muted">可操作的本地演示：已准备两个失败日期，重试仅写入本地示例库，不连接 Doris。展开下方日期明细即可单独或批量重试。</p><div class="tags"><span v-for="tag in op.tags" :key="tag.id" class="badge violet">{{ tag.name }}</span></div><p v-if="op.error" class="error">{{ op.error }}</p><details v-if="op.type === 'BACKFILL'" @toggle="openRecord($event, op)"><summary>日期明细与完整执行日志</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><template v-if="op.loaded"><div class="actions spaced"><button :disabled="busy" @click="reloadOperation(op)">重载</button></div><details v-if="op.payload.tableCreates?.length"><summary>测试表准备 SQL</summary><pre>{{ op.payload.tableCreates.join('\n') }}</pre></details><p v-if="op.payload.groupId" class="muted">多 Job 回填批次：{{ op.payload.groupId }}</p><p v-if="op.payload.backfill" class="muted">{{ op.payload.backfill.mode === 'BATCH' ? `每批 ${op.payload.backfill.batchSize || 10} 天` : '按日顺序执行' }}<span v-if="op.payload.stopRequested"> · 已停止后续下发，已下发日期按 Doris 结果更新</span></p><p v-if="op.payload.refreshError" class="error">{{ op.payload.refreshError }}</p><p v-if="op.payload.resumeError" class="error">调度恢复失败：{{ op.payload.resumeError }}</p><p class="muted">{{ countSteps(op) }}</p><div v-if="canRetry(op)" class="actions spaced"><button :disabled="busy" @click="selectFailedDates(op)">选择本页失败日期</button><button class="primary" :disabled="busy || !retrySelection(op).dates.length" @click="retryBackfillDates(op, retrySelection(op).dates)">批量重试（{{ retrySelection(op).dates.length }}）</button><button :disabled="busy || !retrySelection(op).dates.length" @click="retrySelection(op).dates = []">清空选择</button></div><div class="fields"><label>执行状态<select v-model="details(op).status" @change="loadDates(op)"><option value="">全部状态</option><option v-for="s in ['SUCCEEDED','FAILED','RUNNING','QUEUED','STOPPED']" :key="s" :value="s">{{ statusText(s) }}</option></select></label><label>搜索调度／业务日期<input v-model="details(op).date" @change="loadDates(op)" type="search" placeholder="例如 2026-11、11-18"></label></div><div class="stack"><div v-for="step in matchingSteps(op)" :key="step.date" class="step panel pad"><div class="section-head"><h3>{{ step.date }}</h3><span class="badge" :class="statusColor(step.status)">{{ statusText(step.status) }}</span></div><div v-if="step.status === 'FAILED' && !op.payload.example" class="actions spaced"><label class="check"><input v-model="retrySelection(op).dates" type="checkbox" :value="step.date" :disabled="busy || !canRetry(op)" :aria-label="`选择重试 ${step.date}`">选择此日期</label><button :disabled="busy || !canRetry(op)" @click="retryBackfillDates(op, [step.date])">重试这一天</button></div><p class="muted">分区 {{ step.partition }} · Label {{ step.label }} · 尝试 {{ step.attempt }}</p><details :open="step.status === 'FAILED'"><summary>{{ step.error ? '完整失败日志与 SQL' : '实际提交 SQL' }}</summary><pre v-if="step.error">{{ step.error }}
 错误码：{{ step.errorCode ?? '未提供' }}
 SQLState：{{ step.sqlState || '未提供' }}
 完成时间：{{ time(step.finishedAt) }}
 请求 ID：{{ op.id }} · Job：{{ op.name }} · 来源版本：v{{ op.version }}</pre><pre>{{ step.sql }}</pre></details></div><p v-if="!matchingSteps(op).length" class="empty">没有匹配的业务日期。</p><PageControls v-if="!op.payload.example && !op.payload.demoRetryExample" :page="details(op).page" :total="details(op).total" :busy="busy" @change="page=>loadDates(op,page)" /></div></template></details><details v-if="op.type === 'MANUAL_RUN'" @toggle="openRecord($event, op)"><summary>立即执行 SQL 与返回信息</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><template v-if="op.loaded"><p class="muted">Label：{{ op.payload.label }}</p><p v-if="op.payload.errorCode != null || op.payload.sqlState" class="error">错误码：{{ op.payload.errorCode ?? '未提供' }} · SQLState：{{ op.payload.sqlState || '未提供' }}</p><p v-if="op.payload.nextStatusCheckAt" class="muted">下次核对重跑状态：{{ time(op.payload.nextStatusCheckAt) }}（每 5 分钟）</p><p v-if="op.payload.refreshError" class="error">状态更新失败：{{ op.payload.refreshError }}</p><p v-if="op.payload.resumeError" class="error">原调度恢复失败：{{ op.payload.resumeError }}</p><pre>{{ op.payload.sql }}</pre><button :disabled="busy" @click="reloadOperation(op)">加载执行结果</button></template></details><details v-if="op.type === 'TASK_RETRY'" @toggle="openRecord($event, op)"><summary>自动重跑明细</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><template v-if="op.loaded"><p class="muted">原 Job ID：{{ op.payload.sourceNativeId }} · 原 Task ID：{{ op.payload.sourceTaskId }} · 最多重跑 {{ op.payload.maxAttempts }} 次 · 间隔 {{ op.payload.delaySeconds }} 秒</p><p v-if="op.status === 'QUEUED'" class="muted">下次重跑：{{ time(op.payload.nextRetryAt) }}</p><p v-if="op.payload.stopRequested" class="muted">已停止后续自动重跑，已提交的重跑按 Doris 结果更新。</p><p v-if="op.payload.nextStatusCheckAt" class="muted">下次核对重跑状态：{{ time(op.payload.nextStatusCheckAt) }}（每 5 分钟）</p><p v-if="op.payload.refreshError" class="error">状态更新失败：{{ op.payload.refreshError }}</p><p v-if="op.payload.resumeError" class="error">原调度恢复失败：{{ op.payload.resumeError }}</p><button :disabled="busy" @click="reloadOperation(op)">重载</button><div v-for="attempt in op.payload.attempts" :key="attempt.number" class="step panel pad spaced"><div class="section-head"><h3>第 {{ attempt.number }} 次重跑</h3><span class="badge neutral">{{ statusText(attempt.status) }}</span></div><p class="muted">Doris Job：{{ attempt.name }} · ID：{{ attempt.nativeId || '获取中' }}</p><p v-if="attempt.error" class="error">{{ attempt.error }}</p><pre>{{ attempt.ddl }}</pre><details><summary>Doris 原始执行结果</summary><pre>{{ JSON.stringify(attempt.nativeFields, null, 2) }}</pre></details></div></template></details><details v-if="op.type === 'TASK' || op.payload.nativeFields" @toggle="openRecord($event, op)"><summary>Doris 原始记录</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><template v-if="op.loaded"><pre>{{ JSON.stringify(op.payload.nativeFields, null, 2) }}</pre></template></details><details v-if="['PAUSE','RESUME','DELETE','TAG_UPDATE','DESCRIPTION_UPDATE'].includes(op.type)" @toggle="openRecord($event, op)"><summary>操作详情</summary><p v-if="op.loading" class="muted" role="status">正在加载详情…</p><p v-if="op.detailError" class="error" role="alert">{{ op.detailError }} <button :disabled="op.loading" @click="loadRecord(op)">重试加载</button></p><pre v-if="op.loaded">{{ JSON.stringify(op.payload, null, 2) }}</pre></details><div class="actions spaced"><button v-if="canStop(op)" class="danger" :disabled="busy" @click="stopOperation(op)">{{ op.type === 'TASK_RETRY' ? '停止自动重跑' : '停止后续下发' }}</button><button v-if="canRetry(op)" :disabled="busy" @click="opAction(op, 'retry')">重试全部失败日期</button><button v-if="op.status === 'PENDING_CONFIRMATION' && op.type !== 'BACKFILL'" :disabled="busy" @click="opAction(op, 'reconcile')">确认远端结果</button></div></article><p v-if="!runRows.length" class="panel empty">没有符合条件的执行记录。</p></div></section>
 
-          <section v-if="view === 'tags'"><div class="hero"><div><h1>标签管理</h1><p>按业务域或任务类型分类</p></div></div><div class="panel pad"><form class="tag-create" @submit.prevent="saveTag(null)"><label>标签名称<input v-model="newTag" maxlength="40" placeholder="输入新的文字标签"></label><button class="primary" :disabled="busy || !newTag.trim()">新增标签</button></form><label class="spaced">搜索标签<input v-model="tagSearch" type="search" placeholder="输入标签名称"></label><div class="stack"><article v-for="tag in filteredTags" :key="tag.id" class="panel pad"><div class="tag-row"><label>标签名称<input v-model="tagEdits[tag.id]" maxlength="40"></label><span class="badge neutral">{{ tag.enabled ? '使用中' : '已停用' }}</span></div><div class="actions spaced"><button :disabled="busy" @click="saveTag(tag)">保存名称</button><button :disabled="busy" @click="toggleTag(tag)">{{ tag.enabled ? '停用' : '启用' }}</button><button class="danger" :disabled="busy" @click="deleteTag(tag)">删除</button><button :disabled="busy" @click="showReferences(tag)">查看引用 Job</button></div></article><p v-if="!filteredTags.length" class="empty">没有符合条件的标签。</p></div></div></section>
+          <section v-if="view === 'tags'">
+            <div class="hero"><div><h1>标签管理</h1>
+              <p>通用标签可用于 Job 和指标。停用或缩小范围后，已有引用仍保留。</p>
+            </div></div>
+            <div class="panel pad">
+              <form class="tag-create" @submit.prevent="saveTag(null)">
+                <label>标签名称<input v-model="newTag" maxlength="40" placeholder="输入新的文字标签"></label>
+                <label>适用范围<select v-model="newScope" aria-label="新增标签适用范围">
+                  <option v-for="(label, value) in tagScopes" :value="value">{{ label }}</option>
+                </select></label>
+                <button class="primary" :disabled="busy || !newTag.trim()">新增标签</button>
+              </form>
+              <div class="fields spaced">
+                <label>搜索标签<input v-model="tagSearch" type="search" placeholder="输入标签名称"></label>
+                <label>筛选范围<select v-model="scopeFilter"><option value="">全部范围</option>
+                  <option v-for="(label, value) in tagScopes" :value="value">{{ label }}</option>
+                </select></label>
+              </div>
+              <div class="stack spaced">
+                <article v-for="tag in filteredTags" :key="tag.id" class="panel pad">
+                  <div class="tag-row">
+                    <label>标签名称<input v-model="tagEdits[tag.id]" maxlength="40"></label>
+                    <label>适用范围<select v-model="scopeEdits[tag.id]">
+                      <option v-for="(label, value) in tagScopes" :value="value">{{ label }}</option>
+                    </select></label>
+                    <span class="badge neutral">{{ tag.enabled ? '使用中' : '已停用' }}</span>
+                  </div>
+                  <div class="actions spaced">
+                    <button :disabled="busy" @click="saveTag(tag)">保存修改</button>
+                    <button :disabled="busy" @click="toggleTag(tag)">{{ tag.enabled ? '停用' : '启用' }}</button>
+                    <button class="danger" :disabled="busy || tag.metricCount > 0" @click="deleteTag(tag)">删除</button>
+                    <button :disabled="busy" @click="showReferences(tag)">查看引用 Job</button>
+                    <span class="muted">{{ tag.jobCount }} 个 Job · {{ tag.metricCount }} 个指标</span>
+                    <span v-if="tag.metricCount" class="muted">删除前请先解除指标引用</span>
+                  </div>
+                </article>
+                <p v-if="!filteredTags.length" class="empty">没有符合条件的标签。</p>
+              </div>
+            </div>
+          </section>
           <PageControls v-if="['jobs','releases','runs','backfillRuns','audit','history'].includes(view)" :page="paging.page" :total="paging.total" :size="paging.size" :busy="busy" @change="changePage" />
         </template>
       </main>
     </PlatformShell>
     <ConfirmDialog ref="confirmDialog" />
-    <datalist id="tag-options"><option v-for="tag in tags.filter(t => t.enabled)" :key="tag.id" :value="tag.name" /></datalist>
+    <datalist id="tag-options"><option v-for="tag in tags.filter(jobTagAvailable)" :key="tag.id" :value="tag.name" /></datalist>
     <dialog ref="runDialog" aria-labelledby="manual-run-title" @cancel="busy && $event.preventDefault()">
       <template v-if="manualPreview"><div class="section-head"><h2 id="manual-run-title">立即执行 · 核对 SQL</h2><button :disabled="busy" @click="runDialog.close()">取消</button></div>
       <p>{{ manualPreview.name }} · v{{ manualPreview.version }} · <code>{{ manualPreview.target }}</code></p>

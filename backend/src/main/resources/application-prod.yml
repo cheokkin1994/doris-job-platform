@@ -1,4 +1,11 @@
 spring:
+  flyway:
+    enabled: true
+    baseline-version: "1"
+    baseline-on-migrate: false
+    clean-disabled: true
+    validate-on-migrate: true
+    validate-migration-naming: true
   datasource:
     url: ${MYSQL_JDBC_URL:jdbc:mysql://localhost:3306/doris_job_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: ${MYSQL_USERNAME:doris_platform}

@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Doris ｜ 指標中心與任務調度</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#192f46;font:15px/1.55 system-ui,"PingFang TC",sans-serif}header{background:#112e43;color:white;display:flex;gap:14px;align-items:center;padding:16px 3%;flex-wrap:wrap}header b{font-size:19px;letter-spacing:.7px}header span{font-size:13px;color:#c0dbe2;margin-left:auto}
+nav{background:white;display:flex;padding:0 3%;overflow:auto;border-bottom:1px solid #dce4ed}nav button{border:0;border-radius:0;padding:16px;white-space:nowrap;border-bottom:3px solid transparent}nav .sel{color:#087669;border-color:#087669;background:#f2fafa}
+button,input,select,textarea{font:inherit;border:1px solid #d1dce6;color:inherit;background:white;border-radius:7px;padding:8px 12px;max-width:100%}button{cursor:pointer;font-weight:550}button:hover{background:#e5f3f1;color:#075e56}button.primary{background:#006f68;color:white;border-color:#006f68}button.primary:hover{background:#005752}button:disabled{opacity:.45;cursor:default}button.link{border:0;background:none;color:#0967aa;padding:3px;text-align:left}main{max-width:1180px;margin:24px auto;padding:0 20px}h1{font-size:26px;margin:0}h2{font-size:18px;margin:0 0 12px}p{margin:7px 0}small,.sub{color:#597085;font-size:13px}small{display:block}section,dialog{background:white;border:1px solid #dae3ea;border-radius:12px;padding:20px;margin:15px 0;overflow:auto}dialog{margin:auto;width:min(720px,95vw);color:inherit;max-height:91vh}dialog::backdrop{background:#0f294d70}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.grid label>:is(input,select){display:block;width:100%;margin-top:4px}label{font-size:14px}input[type=checkbox]{accent-color:#00786b}table{width:100%;border-collapse:collapse;margin:12px 0 2px;text-align:left;white-space:nowrap}th,td{padding:11px 12px;border-bottom:1px solid #e5eaf0;font-size:14px}th{background:#f0f5f9;color:#496076}tr:last-child td{border:0}.badge{display:inline-block;border-radius:5px;background:#dcf5eb;color:#006856;padding:3px 9px;font-size:13px}.draft{background:#fff0cd;color:#865908}.note{background:#e6f4f2;border-left:3px solid #00776e;padding:11px 15px;margin:14px 0;font-size:14px}.stat{font-size:25px;color:#006f68}pre,code{font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}pre{background:#152e43;color:#e0f6fb;padding:14px;border-radius:8px}.error{color:#ae321e;font-weight:600}details{margin-top:12px}summary{cursor:pointer;color:#0967aa}#toast{position:fixed;bottom:16px;right:20px;color:white;background:#133b51;padding:12px 18px;border-radius:9px;z-index:20}#toast:empty{display:none}.node{padding:16px;background:#f2f6fb;border:1px solid #d5e1eb;border-radius:9px;flex:1;min-width:180px}.node strong{display:block;margin-bottom:5px}textarea{width:100%}footer{padding:16px 0;color:#617689;font-size:13px}@media(max-width:650px){main{padding:0 10px}section{padding:12px}header span{margin-left:0}.grid{grid-template-columns:1fr}h1{font-size:22px}.node{min-width:100%}nav button{padding:12px}}
+.conditions{padding:13px 15px;border:1px solid #bfd2de;border-radius:9px;margin:12px 0;background:#f4f8fa}.conditions select{padding:6px 9px}.cond{margin-top:8px}.conditions button{padding:6px 10px}.cond .val{min-width:144px}.filterBtn{color:#075c53;background:#e8f5f1;border-color:#9fcfc4}.conditions .sub{margin-top:6px}#sample summary{margin:5px 0}#sample .note{margin-bottom:0}#modal{scroll-padding-top:15px}
+.sqltext{font:14px/1.55 ui-monospace,monospace;background:white;border-color:#a5c2ca;min-height:80px;margin:9px 0}.builder{margin-top:9px}.conditions select{max-width:100%}#preset{margin-top:8px}code{overflow-wrap:anywhere}#feedback pre{max-height:195px;overflow:auto}#fixed .builder:has(textarea) .row{gap:3px}#list td{padding:9px 7px}
+</style>
+<header><b>◈ DORIS　大學數據分析平台</b><span>離線 Demo　／　模擬資料 · 重新整理即重設</span></header><nav></nav><main></main><dialog id="modal"></dialog><div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s), main=$('main'), modal=$('#modal');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const btn=(name,act,cl='')=>'<button type="button" class="'+cl+'" onclick="'+act+'">'+name+'</button>';
+const opt=(a,v)=>a.map(x=>'<option '+(x===v?'selected':'')+'>'+esc(x)+'</option>').join('');
+const table=(a,b)=>'<table><thead><tr>'+a.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+b.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const tag=(s,w=false)=>'<span class="badge '+(w?'draft':'')+'">'+esc(s)+'</span>';
+const head=(t,s,b='')=>'<div class="row spread"><div><h1>'+t+'</h1><div class="sub">'+s+'</div></div>'+b+'</div>';
+let timer;function toast(t){$('#toast').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',3000)}
+function popup(t,html){modal.innerHTML='<div class="row spread"><h2>'+esc(t)+'</h2>'+btn('關閉','modal.close()')+'</div>'+html;modal.showModal()}
+const subjects=['研究成果','人力資源','教學質量'],dims=['學院','學系','校區','業務日期'],key={'業務日期':'dt','學院':'faculty','學系':'department','校區':'campus'},fields=['papers','teachers','intl_papers'];
+const src='ads.faculty_research_daily';
+const grains=['日','週','月','季','年'],lo='2024-01-01',hi='2025-12-31';
+
+const iso=d=>d.toISOString().slice(0,10);
+function period(dt,g){
+ const d=new Date(dt+'T00:00:00Z');
+ switch(g){
+ case '週':d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return iso(d);
+ case '月':return dt.slice(0,7)+'-01';
+ case '季':return iso(new Date(Date.UTC(d.getUTCFullYear(),3*Math.floor(d.getUTCMonth()/3),1)));
+ case '年':return dt.slice(0,4)+'-01-01';
+ case null:return null;
+ default:return dt;
+ }
+}
+function labelPeriod(x,g){
+ if(g==='月')return x.slice(0,7);
+ if(g==='年')return x.slice(0,4);
+ if(g==='季')return x.slice(0,4)+' Q'+Math.ceil(Number(x.slice(5,7))/3);
+ return x;
+}
+// 每日每學系一筆，論文為新增量，人數為當日快照。每年合計沿用原校務樣例。
+const rows=[];
+for(let t=Date.parse(lo);t<=Date.parse(hi);t+=86400000){
+ const d=new Date(t),dt=iso(d),mo=d.getUTCMonth()+1,day=d.getUTCDate(),yr=d.getUTCFullYear();
+ for(const [faculty,department,campus,n,teachers,intl] of [
+ ['工程學院','資訊工程系','主校區',yr===2025?2:1+Number(mo<=3),dt<'2025-02-01'?9:10,yr===2025?9:8],
+ ['工程學院','機械工程系','北校區',yr===2025?2+Number(mo%2===1):2+Number(mo<=3),yr===2024?18:mo<3?19:20,yr===2025?11:7],
+ ['理學院','物理系','主校區',2+Number(yr===2025&&mo<=4),yr===2025?14:12,yr===2025?12:10]]){
+ const papers=Number([5,15,25].slice(0,n).includes(day));
+ rows.push({dt,faculty,department,campus,papers,teachers,intl_papers:Number(day===5&&mo<=intl)});
+ }
+}
+const ratio='SUM(papers) / NULLIF(SUM(end_teachers), 0)',net='SUM(papers) - SUM(intl_papers)';
+const formulas=[ratio,net,'SUM(end_teachers)',...fields.filter(x=>x!=='teachers').flatMap(x=>['SUM','MAX','MIN','AVG','COUNT'].map(a=>a+'('+x+')'))];
+let whereMeasures=[...fields];
+let groupable=[...dims],filterable=[...dims],metrics=[];
+function seed(name,code,domain,expr,unit,definition,live=true){
+ const m={name,code,domain,expr,unit,definition,dept:domain==='人力資源'?'人力資源處':'科研管理處',owner:domain==='人力資源'?'陳小姐':'林先生',tech:'ITDO',source:src,fixed:{join:'AND',rules:[]},allowed:[...dims],label:'每日更新'};
+ metrics.push({versions:live?[m]:[],draft:live?null:m,live});
+}
+seed('每位教師平均論文篇數','RES_PAPERS_PER_TEACHER','研究成果',ratio,'篇／人','期間新增論文篇數除以該期截止日的專任教師人數。每篇論文按校內第一作者的主聘學系歸屬一次。');
+seed('論文篇數','RES_PAPERS','研究成果','SUM(papers)','篇','按發表日期統計，校內合著論文按唯一識別碼去重後歸入一個學系。');
+seed('專任教師人數','HR_FULLTIME','人力資源','SUM(end_teachers)','人','統計每期截止日在職的專任教師，每位教師只計入主聘學系一次。');
+seed('國際合作論文篇數','RES_INTL','研究成果','SUM(intl_papers)','篇','至少一個境外合作機構參與的論文，每篇只計一次。');
+seed('非國際合作論文篇數','RES_LOCAL','研究成果',net,'篇','論文總篇數減去國際合作論文篇數。',false);
+const last=r=>r.versions.at(-1),cur=r=>r.draft||last(r);
+const pages=['指標目錄','指標管理','數據集管理','主題域管理','血緣與調度'];
+let page=0;
+function go(i){page=i;modal.close();$('nav').innerHTML=pages.map((n,j)=>btn(j===4?'第三期 · '+n:n,'go('+j+')',j===i?'sel':'')).join('');[list,list,dataset,domains,flow][i]();window.scrollTo(0,0)}
+function list(){
+ main.innerHTML=head(pages[page],page?'「自定義 SQL」可手寫 AGG 及固定過濾條件。臨時篩選請至試算頁。':'只顯示生效版本。可按主題域查詢口徑、計算規則及負責人。',page?btn('＋ 新增指標','edit(-1)','primary'):'<div class="row">'+btn('設定過濾條件','go(1)','filterBtn')+(metrics[0].live?btn('試算人均論文篇數','trial(0,false)','primary'):'')+'</div>')+
+ '<section><div class="row"><input id="q" placeholder="搜尋名稱、編碼、負責人" oninput="refresh()"><select id="dom" onchange="refresh()">'+opt(['全部主題域',...subjects])+'</select><span id="count" class="sub"></span></div><div id="list"></div></section><div class="note">'+(page?'發布前須確認試算結果。':'依主題域查閱指標定義、關聯表及版本。')+'</div>';
+
+ refresh()
+}
+function refresh(){
+ let out=[];metrics.forEach((r,i)=>{
+ const m=page?cur(r):last(r);if(!page&&!r.live)return;
+ if($('#dom').selectedIndex&&$('#dom').value!==m.domain||![m.name,m.code,m.owner,m.definition].join(' ').toLowerCase().includes($('#q').value.trim().toLowerCase()))return;
+ const state=r.live?'V'+r.versions.length:r.versions.length?'已下線':'未發布';
+ out.push([esc(m.domain),btn(esc(m.name),'detail('+i+')','link')+'<small>'+esc(m.code)+'</small>',esc(m.dept)+'<small>'+esc(m.owner)+'</small>',tag(state,!r.live)+(page&&r.draft?' '+tag('草稿',true):''),page?btn('自定義 SQL','sqlSettings('+i+')','link')+' '+btn('過濾條件'+(m.fixed.mode==='sql'?' (SQL)':m.fixed.rules.length?' ('+m.fixed.rules.length+')':''),'quickFilters('+i+')','filterBtn')+' '+btn('編輯','edit('+i+')')+' '+btn(r.draft?'試算發布':'試算','trial('+i+',true)','link')+(r.live?' '+btn('下線','off('+i+')','link'):''):btn('查看口徑','detail('+i+')','link')])
+ });$('#count').textContent=out.length+' 個指標';$('#list').innerHTML=out.length?table(['主題域','指標名稱／編碼','主責部門','版本','操作'],out):'<p>沒有符合的指標</p>'
+}
+function detail(i){
+ const r=metrics[i],m=page?cur(r):last(r);
+ popup(m.domain+' ／ '+m.name+(page&&r.draft?' · 草稿':''),'<p>'+esc(m.definition)+'</p><pre>'+esc(m.expr)+'</pre>'+table(['屬性','設定'],[['單位',esc(m.unit)],['業務／技術負責人',esc(m.owner+' ／ '+m.tech)],['標籤',esc(m.label)],['關聯表',esc(m.source)],['可分組維度',esc(m.allowed.join('、')||'不分組')],['固定過濾條件',esc(describe(m.fixed))]])+'<h2>發布歷史</h2>'+r.versions.map((v,k)=>'<details><summary>V'+(k+1)+'　'+esc(v.name)+'</summary>'+esc(v.definition)+'<br>關聯表　'+esc(v.source)+'<pre>'+esc(v.expr)+'</pre>固定過濾條件　'+esc(describe(v.fixed))+' · '+esc(v.allowed.join('、'))+'</details>').join('')+'<br>'+btn('試算','trial('+i+','+!!page+')','primary'))
+}
+function off(i){if(!confirm('下線後從目錄隱藏，保留版本與編碼。來源表及表內資料不受影響。'))return;metrics[i].live=false;go(1)}
+const norm=s=>s.normalize('NFKC').trim().toLowerCase();
+const valuesFor=field=>[...new Set(rows.map(r=>r[key[field]]))];
+function describe(group){
+ if(group.mode==='sql')return group.sql;
+ return group.rules.map(a=>a.field+' '+a.op+' '+a.value).join(' '+group.join+' ')||'未設定（不限制）'
+}
+function matches(group,row){
+ const test=a=>a.op==='等於'?row[key[a.field]]===a.value:row[key[a.field]]!==a.value;
+ return !group.rules.length||(group.join==='OR'?group.rules.some(test):group.rules.every(test))
+}
+function filterSQL(group){
+ if(group.mode==='sql')return '('+group.sql.trim()+')';
+ const parts=group.rules.map(a=>key[a.field]+(a.op==='等於'?' = ':' <> ')+"'"+a.value.replaceAll("'","''")+"'");
+ return parts.length?'('+parts.join(' '+group.join+' ')+')':''
+}
+// 本機以有限的 SQL 表達式語法樹計算，不執行使用者輸入的程式或查詢。
+function compileSQL(source,aggregate){
+ const fail=msg=>{throw Error(msg)};
+ if(!source.trim())fail('請填入'+(aggregate?'聚合表達式':'過濾條件'));
+ if(source.length>1800)fail('表達式限 1800 字');
+ const tokens=[],lex=/\s+|'(?:''|[^'])*'|\d+(?:\.\d+)?|[a-z_]\w*|>=|<=|<>|!=|[=<>+*/(),-]/iy;
+ for(let pos=0;pos<source.length;){
+  lex.lastIndex=pos;
+  let token=lex.exec(source)?.[0];
+  if(!token||['--','/*','*/'].includes(source.slice(pos,pos+2)))fail('請檢查第 '+(pos+1)+' 字，只接受單一表達式。');
+  pos=lex.lastIndex;if(token.trim())tokens.push(token);
+ }
+ if(tokens.length>250)fail('本機試算最多接受 250 個語法單元。');
+ let i=0,inside=false,used=false;
+ const peek=()=>tokens[i]?.toUpperCase(),take=x=>peek()===x?(i++,true):false;
+ const need=x=>{if(!take(x))fail('預期 '+x+'，目前為 '+(tokens[i]||'結尾'))};
+ const node=(type,get)=>({type,get});
+ function check(n,t){if(n.type!==t&&n.type!=='null')fail('請檢查欄位及值的型別，文字須以單引號括起。')}
+ function compatible(a,b){if(a.type!=='null')check(b,a.type)}
+ const refs=new Set(),aggs=['COUNT','SUM','AVG','MIN','MAX'];
+ const precedence={OR:1,AND:2,'=':3,'<>':3,'!=':3,'<':3,'<=':3,'>':3,'>=':3,IN:3,BETWEEN:3,IS:3,NOT:3,'+':4,'-':4,'*':5,'/':5};
+ function atom(){
+  if(take('(')){const a=parse();need(')');return a}
+  if(take('NOT')){const a=parse(3);check(a,'bool');return node('bool',r=>a.get(r)==null?null:!a.get(r))}
+  if(take('-')){const a=atom();check(a,'num');return node('num',r=>a.get(r)==null?null:-a.get(r))}
+  if(take('NULL'))return node('null',()=>null);
+  if(take('CASE')){
+   const pairs=[];let type='null';
+   function branch(){const n=parse();if(type==='null')type=n.type;check(n,type);return n}
+   do{need('WHEN');const c=parse();check(c,'bool');need('THEN');pairs.push([c,branch()])}while(peek()==='WHEN');
+   const alt=take('ELSE')?branch():node('null',()=>null);need('END');
+   return node(type,r=>(pairs.find(([c])=>c.get(r))?.[1]||alt).get(r))
+  }
+  const tok=tokens[i++];if(!tok)fail('表達式不完整');
+  if(tok.startsWith("'"))return node('str',()=>tok.slice(1,-1).replaceAll("''","'"));
+  if(/^\d/.test(tok))return node('num',()=>Number(tok));
+  const name=tok.toUpperCase(),field=tok.toLowerCase();
+  if(take('(')){
+   if(aggs.includes(name)){
+    if(!aggregate||inside)fail('過濾條件或聚合內部不能再使用聚合函數。');
+    used=true;inside=true;
+    const distinct=take('DISTINCT'),arg=name==='COUNT'&&!distinct&&take('*')?node('num',()=>1):parse();
+    need(')');inside=false;
+    if(name!=='COUNT')check(arg,'num');
+    return node('num',rs=>{
+     let vs=rs.map(arg.get).filter(v=>v!=null);if(distinct)vs=[...new Set(vs)];
+     if(name==='COUNT')return vs.length;
+     if(!vs.length)return null;
+     if(name==='MIN')return Math.min(...vs);
+     if(name==='MAX')return Math.max(...vs);
+     return vs.reduce((a,b)=>a+b,0)/(name==='AVG'?vs.length:1)
+    })
+   }
+   if(!['NULLIF','COALESCE','ROUND'].includes(name))fail('本機不支援函數 '+name+'，可在編輯頁預覽 SQL。');
+   const a=parse();need(',');const b=parse();need(')');
+   if(name==='ROUND'){check(a,'num');check(b,'num');return node('num',r=>{
+    const v=a.get(r),d=b.get(r);
+    if(v==null||d==null)return null;
+    if(!Number.isInteger(d)||d<0||d>8)fail('ROUND 精度須為 0 至 8');
+    return Number(v.toFixed(d))
+   })}
+   compatible(a,b);return node(a.type==='null'?b.type:a.type,r=>{
+    const v=a.get(r);return name==='NULLIF'?(v===b.get(r)?null:v):(v??b.get(r))
+   })
+  }
+  if(aggregate&&!inside)fail('聚合公式中的欄位須放在聚合函數內。');
+  const columns=aggregate?[...Object.values(key),...fields,'end_teachers']:filterColumns();
+  if(!columns.includes(field))fail('未知或未開放的欄位：'+tok);
+  refs.add(field);
+  return node([...fields,'end_teachers'].includes(field)?'num':'str',row=>row[field])
+ }
+ function binary(a,op,level){
+  const neg=op==='NOT';
+  if(neg){op=peek();if(!['IN','BETWEEN'].includes(op))fail('NOT 後須接 IN 或 BETWEEN');i++}
+  if(op==='IS'){const no=take('NOT');need('NULL');return node('bool',r=>(a.get(r)==null)!==no)}
+  if(op==='IN'){
+   need('(');const vals=[];do{const n=parse();compatible(a,n);vals.push(n)}while(take(','));need(')');
+   return node('bool',r=>{const v=a.get(r),vs=vals.map(n=>n.get(r));return v==null?null:vs.includes(v)?!neg:vs.includes(null)?null:neg})
+  }
+  const b=parse(level+1);
+  if(op==='BETWEEN'){need('AND');const c=parse(4);compatible(a,b);compatible(a,c);return node('bool',r=>{
+   const x=a.get(r),y=b.get(r),z=c.get(r);return x==null||y==null||z==null?null:(x>=y&&x<=z)!==neg
+  })}
+  if(level<3){check(a,'bool');check(b,'bool')}
+  else if(level===3)compatible(a,b);
+  else{check(a,'num');check(b,'num')}
+  return node(level<4?'bool':'num',r=>{
+   const x=a.get(r),y=b.get(r);
+   if(op==='AND')return x===false||y===false?false:x==null||y==null?null:true;
+   if(op==='OR')return x===true||y===true?true:x==null||y==null?null:false;
+   if(x==null||y==null)return null;
+   switch(op){
+    case '+':return x+y;case '-':return x-y;case '*':return x*y;case '/':return y===0?null:x/y;
+    case '=':return x===y;case '!=':case '<>':return x!==y;case '>':return x>y;case '<':return x<y;case '>=':return x>=y;case '<=':return x<=y
+   }
+  })
+ }
+ function parse(min=1){
+  let a=atom();
+  while(precedence[peek()]>=min){const op=peek();i++;a=binary(a,op,precedence[op])}
+  return a
+ }
+ const n=parse();
+ if(i!==tokens.length)fail('無法解析：'+tokens[i]);
+ if(aggregate&&!used)fail('至少需要一個聚合函數。');
+ if(n.type!==(aggregate?'num':'bool'))fail(aggregate?'聚合結果必須為數字。':'過濾條件必須為比較或邏輯表達式。');
+ return {get:n.get,refs:[...refs]}
+}
+const aggExample="SUM(CASE WHEN campus = '主校區' THEN papers ELSE 0 END) * 100.0 / NULLIF(SUM(papers), 0)";
+const whereExample="faculty = '工程學院' AND (campus = '主校區' OR department = '機械工程系')";
+const filterColumns=()=>[...filterable.map(f=>key[f]),...whereMeasures];
+function checkFilter(g){
+ if(g.mode==='sql'){const parsed=compileSQL(g.sql,false);g.refs=parsed.refs;return parsed.get}
+ return row=>matches(g,row)
+}
+function filterEditor(el,title,initial,onChange=()=>{}){
+ const group=structuredClone(initial||{join:'AND',rules:[]});
+ function draw(){
+  const sql=group.mode==='sql';
+  el.innerHTML='<div class="row spread"><b>'+title+'</b><button type="button" class="switch filterBtn">'+(sql?'切回條件選單':'自定義過濾 SQL')+'</button></div><div class="builder"></div>';
+  const area=el.querySelector('.builder');
+  el.querySelector('.switch').onclick=()=>{
+   if(sql)group.mode='ui';
+   else{group.sql=group.sql??filterSQL(group);group.mode='sql'}
+   draw();onChange()
+  };
+  if(!sql){buildRules(area,group,onChange);return}
+  area.innerHTML='<textarea class="sqltext" spellcheck="false" maxlength="1800" placeholder="只填條件，不含 WHERE"></textarea><div class="row"><button type="button" class="example">填入範例</button><span class="sub">可用欄位　'+esc(filterColumns().join(', '))+'</span></div><div class="sub">只填 WHERE 後的條件。支援 AND、OR、IN、BETWEEN、IS NULL。</div>';
+  const input=area.querySelector('textarea');input.value=group.sql;if(el.closest('dialog')?.querySelector('#saveSQL'))input.placeholder='可留空，僅填 WHERE 後的條件';
+  input.oninput=()=>{group.sql=input.value;onChange()};
+  area.querySelector('.example').onclick=()=>{input.value=whereExample;input.oninput()}
+ }
+ draw();return group
+}
+function packFilter(g){
+ checkFilter(g);
+ return g.mode==='sql'?{mode:'sql',sql:g.sql.trim(),refs:g.refs,rules:[],join:'AND'}:{join:g.join,rules:g.rules}
+}
+function aggEditor(el,m){
+ el.innerHTML='<div class="row spread"><b>聚合計算</b><button type="button" id="toggleAgg" class="filterBtn"></button></div><select id="preset">'+opt(formulas,m.expr)+'</select><div id="manual"><textarea class="sqltext" id="aggText" maxlength="1800" spellcheck="false"></textarea><div class="row"><button type="button" id="exampleAgg">填入主校區論文佔比範例</button></div><small>填入 SELECT 中的單一聚合表達式，不含別名。支援 SUM、AVG、COUNT DISTINCT、MIN、MAX、CASE WHEN、NULLIF、ROUND、COALESCE。</small><small>每日新增：papers、intl_papers　期末快照：end_teachers</small></div>';
+ let manual=!!m.manual;
+ $('#aggText').value=m.expr;
+ function show(){
+  $('#manual').hidden=!manual;$('#preset').hidden=manual;
+  $('#toggleAgg').textContent=manual?'切回預設公式':'自定義 AGG'
+ }
+ $('#toggleAgg').onclick=()=>{manual=!manual;show()};
+ $('#exampleAgg').onclick=()=>{$('#aggText').value=aggExample};
+ show();return ()=>({manual,expr:manual?$('#aggText').value.trim():$('#preset').value})
+}
+function sqlSettings(i){
+ const r=metrics[i],m=cur(r);
+ popup('自定義 SQL ／ '+m.name,'<small>關聯表　'+esc(m.source)+'　·　發布前請同步核對指標名稱、單位與口徑。</small><div id="agg" class="conditions"></div><div id="fixed" class="conditions"></div><div id="feedback" role="status"></div><div class="row"><button id="preview">預覽 SQL</button><button id="saveSQL" class="primary">保存草稿並試算</button></div>');
+ const read=aggEditor($('#agg'),{...m,manual:true});
+ const fixed=filterEditor($('#fixed'),'固定過濾條件',{...m.fixed,mode:'sql',sql:m.fixed.sql??filterSQL(m.fixed)});
+ const msg=$('#feedback');modal.oninput=()=>{msg.textContent=''};modal.onclick=e=>{if(e.target.closest('.conditions'))msg.textContent=''};modal.onclose=()=>{modal.oninput=null;modal.onclick=null};
+ $('#preview').onclick=()=>{
+  const {expr}=read();
+  msg.innerHTML='<small>表達式預覽 · 未執行，正式試算另套用分區與分組條件。</small><pre>'+esc('WITH daily AS (\n  SELECT * FROM '+m.source+((fixed.mode==='sql'?fixed.sql.trim():filterSQL(fixed))?'\n  WHERE '+filterSQL(fixed):'')+'\n), measured AS (\n  SELECT *, CASE WHEN dt = MAX(dt) OVER () THEN teachers END AS end_teachers FROM daily\n)\nSELECT '+expr+' AS metric_value FROM measured')+'</pre>'
+ };
+ $('#saveSQL').onclick=()=>{
+  try{
+   const v=read();compileSQL(v.expr,true);
+   const f=fixed.mode==='sql'&&(!fixed.sql.trim()||fixed.sql.trim()==='1 = 1')?{rules:[],join:'AND'}:packFilter(fixed);
+   r.draft={...structuredClone(m),...v,fixed:f};trial(i,true)
+  }catch(e){msg.innerHTML='<p class="error">'+esc(e.message)+'</p>'}
+ }
+}
+function buildRules(el,group,onChange){
+ const title='條件組合';
+ function render(){
+  el.innerHTML='<div class="row spread"><b>'+title+'</b><select class="join" aria-label="條件組合"><option value="AND">全部符合 AND</option><option value="OR">任一符合 OR</option></select><button type="button" class="add primary">＋ 添加條件</button></div>'+
+   group.rules.map(a=>'<div class="row cond"><select aria-label="過濾字段" class="field">'+opt(filterable,a.field)+'</select><select aria-label="運算符" class="op">'+opt(['等於','不等於'],a.op)+'</select><select aria-label="取值" class="val">'+opt(valuesFor(a.field),a.value)+'</select><button type="button" class="remove">移除</button></div>').join('')+
+   '<div class="sub">'+(!filterable.length?'請先在數據集管理啟用可篩選字段。':group.rules.length?'': '未設定條件，包含全部資料。')+'</div>';
+  const join=el.querySelector('.join');join.value=group.join;join.onchange=()=>{group.join=join.value;onChange()};
+  const add=el.querySelector('.add');add.disabled=!filterable.length;
+  add.onclick=()=>{const field=filterable.find(f=>!group.rules.some(a=>a.field===f))||filterable[0];group.rules.push({field,op:'等於',value:valuesFor(field)[0]});render();onChange()};
+  el.querySelectorAll('.cond').forEach((line,i)=>{
+   const a=group.rules[i];
+   line.querySelector('.field').onchange=e=>{a.field=e.target.value;a.value=valuesFor(a.field)[0];render();onChange()};
+   line.querySelector('.op').onchange=e=>{a.op=e.target.value;onChange()};
+   line.querySelector('.val').onchange=e=>{a.value=e.target.value;onChange()};
+   line.querySelector('.remove').onclick=()=>{group.rules.splice(i,1);render();onChange()}
+  })
+ }
+ render();return group
+}
+function quickFilters(i){
+ const r=metrics[i],m=cur(r);
+ popup('過濾條件 ／ '+m.name,'<div class="sub">關聯表　'+esc(m.source)+'</div><div id="fixed" class="conditions"></div><p>固定條件隨指標版本保存。試算時只能追加篩選，不能取消固定條件。</p><div class="row">'+btn('取消','modal.close()')+'<button class="primary" id="saveFilter">保存草稿並試算</button></div>');
+ const group=filterEditor($('#fixed'),'固定過濾條件',m.fixed);
+ $('#saveFilter').onclick=()=>{
+  try{r.draft={...structuredClone(m),fixed:packFilter(group)};trial(i,true)}
+  catch(e){let err=$('#fixedError');if(!err){err=document.createElement('p');err.id='fixedError';err.className='error';$('#fixed').after(err)}err.textContent=e.message}
+ }
+}
+function edit(i){
+ const r=metrics[i],m=r?cur(r):{allowed:[...groupable],unit:'篇',expr:'SUM(papers)'};
+ const input=(k,t,optional=false)=>'<label>'+t+'<input name="'+k+'" maxlength="70" value="'+esc(m[k])+'" '+(optional?'':'required')+(k==='code'&&r?.versions.length?' readonly':'')+'></label>';
+ popup(i<0?'新增指標':'編輯指標草稿','<form id="mf"><div class="grid"><label>主題域<select name="domain">'+opt(subjects,m.domain)+'</select></label>'+input('name','指標名稱（域內唯一）')+input('code','指標編碼（全局唯一）')+input('dept','主責部門')+input('owner','業務負責人')+input('tech','技術負責人')+input('unit','單位')+input('label','標籤（選填）',true)+'</div><div class="conditions" id="fixed"></div><p>業務口徑</p><textarea name="definition" required>'+esc(m.definition)+'</textarea><p><label>關聯表（必填）　<select required name="source">'+opt([src],m.source)+'</select></label></p><div id="agg" class="conditions"></div><p>可分組維度　'+groupable.map(x=>'<label><input name="allowed" type="checkbox" value="'+x+'" '+(m.allowed.includes(x)?'checked':'')+'>'+x+'</label>').join(' ')+'</p><p class="error" id="err"></p><button class="primary">保存草稿</button></form>');
+ const fixed=filterEditor($('#fixed'),'固定過濾條件',m.fixed),read=aggEditor($('#agg'),m);
+ $('#mf').onsubmit=e=>{
+ e.preventDefault();let f=new FormData(e.target),v=Object.fromEntries([...f].map(([k,a])=>[k,a.trim()]));v.fixed=fixed;v.allowed=f.getAll('allowed');v.code=v.code.toUpperCase();
+ const err=s=>$('#err').textContent=s;
+ try{Object.assign(v,read());compileSQL(v.expr,true);v.fixed=packFilter(fixed)}catch(e){return err(e.message)}
+ if(['name','code','dept','owner','tech','unit','definition'].some(x=>!v[x]))return err('必填資料不能只含空格。');
+ if(!/^[A-Z][A-Z0-9_]*$/.test(v.code))return err('編碼須以英文字母開頭，只接受英文字母、數字及底線。');
+ const used=metrics.flatMap((o,j)=>j===i?[]:[last(o),o.draft].filter(Boolean));
+ if(used.some(a=>a.code===v.code))return err('編碼已被使用，請改用全局唯一編碼。');
+ if(used.some(a=>a.domain===v.domain&&norm(a.name)===norm(v.name)))return err('此主題域已有同名指標，請補充口徑限定詞。');
+ if(used.some(a=>norm(a.name)===norm(v.name))&&!confirm('其他主題域有同名指標，確認需要獨立建立？'))return;
+ if(r)r.draft=v;else metrics.push({versions:[],live:false,draft:v});go(1);toast('草稿已保存，目錄保持原狀。')
+ }
+}
+
+function dataset(){
+ main.innerHTML=head('數據集管理','可分組與可篩選可分別設定。維度可用選單或手寫條件篩選，數值欄位僅支援手寫條件，例如 papers > 0。')+
+ '<section><h2>教師與研究成果日表　'+tag('每日更新')+'</h2><code>'+src+'</code>'+table(['字段','顯示名稱','角色','可分組','可篩選'],[...dims.map((x,i)=>[key[x],x,'分析維度',...['g','f'].map((a,n)=>'<input type="checkbox" id="'+a+i+'" '+((n?filterable:groupable).includes(x)?'checked':'')+'>')]),...fields.map((x,i)=>[x,['論文篇數','專任教師人數','國際合作論文篇數'][i],i===1?'期末快照':'每日新增','—','<label><input type="checkbox" id="w'+i+'" '+(whereMeasures.includes(x)?'checked':'')+'> 僅限自定義過濾</label>'])])+
+ '<p class="error" id="err"></p>'+btn('保存字段設定','saveFields()','primary')+'<details><summary>查看最近 7 天樣例</summary>'+table(Object.keys(rows[0]),rows.slice(-21).map(Object.values))+'</details></section>'
+}
+function saveFields(){
+ const chosen=a=>dims.filter((x,i)=>$('#'+a+i).checked),g=chosen('g'),f=chosen('f'),mCols=fields.filter((x,i)=>$('#w'+i).checked),permitted=[...f.map(x=>key[x]),...mCols];
+ let affected=metrics.filter(r=>[last(r),r.draft].some(m=>m&&(m.allowed.some(x=>!g.includes(x))||m.fixed.rules.some(a=>!f.includes(a.field))||m.fixed.refs?.some(x=>!permitted.includes(x)))));
+ if(affected.length){$('#err').textContent='仍有 '+affected.length+' 個指標引用該維度或固定過濾字段，請先調整指標並發布。';return}
+ groupable=g;filterable=f;whereMeasures=mCols;dataset();toast('字段設定已更新')
+}
+function domains(){
+ main.innerHTML=head('主題域管理','主題域管理名稱範圍，部門負責口徑，標籤供交叉分類。')+
+ '<section><div class="row"><input id="newDomain" placeholder="例如　學生事務" maxlength="20">'+btn('新增主題域','addDomain()','primary')+'</div><p id="err" class="error"></p>'+table(['主題域','生效指標數','含草稿的指標數'],subjects.map(x=>[esc(x),metrics.filter(r=>r.live&&last(r).domain===x).length,metrics.filter(r=>r.draft?.domain===x).length]))+'</section><div class="note">同域名稱不可重複，跨域同名須確認。指標編碼全局唯一，下線後仍保留。主題域與負責部門可分別維護。</div>'
+}
+function addDomain(){let s=$('#newDomain').value.trim();if(!s||subjects.some(x=>norm(x)===norm(s)))return $('#err').textContent='請輸入未使用的主題域名稱。';subjects.push(s);domains()}
+function trial(i,manage){
+ modal.close();const r=metrics[i],m=manage?cur(r):last(r),release=manage&&(r.draft||!r.live);
+ main.innerHTML=head(esc(m.name)+'　／　指標試算',esc(m.domain+' · '+m.code)+'　'+tag(manage&&r.draft?'草稿':'V'+r.versions.length),btn('返回'+pages[page],'go(page)'))+
+ '<section id="sample"><div class="row spread"><h2>'+esc(m.name)+'（'+esc(m.unit)+'）</h2>'+tag('本機樣例 · 未連線 Doris')+'</div><code>'+esc(m.expr)+'</code><p class="sub">關聯表　'+esc(m.source)+'</p><div class="row spread"><b>固定過濾條件（唯讀）　'+esc(describe(m.fixed))+'</b>'+btn('設定固定條件','quickFilters('+i+')','filterBtn')+'</div><div class="conditions" id="temp"></div><div class="row"><label>開始日期 <input type="date" id="start" min="2024-01-01" max="2025-12-31" value="2025-01-01"></label><label>結束日期 <input type="date" id="end" min="2024-01-01" max="2025-12-31" value="2025-03-31"></label></div><div class="row" style="margin-top:12px">分組維度 '+m.allowed.map(x=>'<label><input type="checkbox" class="dim" value="'+x+'">'+x+'</label>'+(x==='業務日期'?'<select id="grain" aria-label="日期分組方式" hidden>'+opt(grains,'日')+'</select>':'')).join(' ')+'<button class="primary" id="run">執行試算</button></div><p class="sub">未勾選維度時，合計所選範圍。勾選業務日期後可選日、週、月、季或年。</p><div id="out"></div></section><div id="act"></div><footer>本頁以內建樣例計算。SQL 預覽僅供核對，不會送出查詢。AVG 與 COUNT 以來源表的資料列為準。</footer>';
+ let ready=false;
+ const dateDim=$('.dim[value="業務日期"]');
+ if(dateDim)dateDim.onchange=()=>{$('#grain').hidden=!dateDim.checked};
+ const initial=(!manage&&i===0&&m.fixed.mode!=='sql'&&!m.fixed.rules.length&&filterable.includes('學院'))?[{field:'學院',op:'等於',value:'工程學院'}]:[];
+ const extra=filterEditor($('#temp'),'本次過濾條件（不保存）',{join:'AND',rules:initial},clear);
+ function clear(){ready=false;$('#out').innerHTML='<p class="sub">條件已變更，請重新試算。</p>';$('#act').innerHTML=''}
+ $('#sample').oninput=clear;$('#sample').onchange=clear;
+ function run(){
+ clear();const start=$('#start').value,end=$('#end').value,g=dateDim?.checked?$('#grain').value:null;
+ if(!start||!end||start>end||start<lo||end>hi){$('#out').innerHTML='<p class="error">請在 2024-01-01 至 2025-12-31 內選擇有效的日期範圍。</p>';return}
+ const keys=Array.from(document.querySelectorAll('.dim:checked'),el=>key[el.value]).filter(x=>x!=='dt');
+ let fixedMatch,tempMatch,aggregate;
+ try{fixedMatch=checkFilter(m.fixed);tempMatch=checkFilter(extra);aggregate=compileSQL(m.expr,true).get}
+ catch(e){$('#out').innerHTML='<p class="error">'+esc(e.message)+'</p>';return}
+ const filters=[filterSQL(m.fixed),filterSQL(extra)].filter(Boolean);
+ const range=rows.filter(a=>a.dt>=start&&a.dt<=end);
+ const cutoffs=new Map();
+ for(const row of range)cutoffs.set(period(row.dt,g),row.dt);
+ const filtered=range.filter(a=>fixedMatch(a)&&tempMatch(a));
+ const papersOf=a=>a.reduce((n,row)=>n+row.papers,0);
+ const teachersAt=(a,date)=>a.reduce((n,row)=>row.dt===date?n+row.teachers:n,null);
+ const groups=new Map();
+ for(const a of filtered){
+  const k=JSON.stringify([...(g?[labelPeriod(period(a.dt,g),g)]:[]),...keys.map(x=>a[x])]);
+  if(!groups.has(k))groups.set(k,[]);groups.get(k).push(a)
+ }
+ const unit={'週':'week','月':'month','季':'quarter','年':'year'}[g];
+ const periodSQL=unit?"DATE_TRUNC(dt, '"+unit+"')":'dt';
+ const group=[...(g?['period_start']:[]),...keys].join(', ');
+ const sql='WITH daily AS (\n  SELECT *'+(g?', '+periodSQL+' AS period_start':'')+'\n  FROM '+m.source+"\n  WHERE dt BETWEEN '"+start+"' AND '"+end+"'"+'\n), measured AS (\n  SELECT *, CASE WHEN dt = MAX(dt) OVER ('+(g?'PARTITION BY period_start':'')+')\n    THEN teachers END AS end_teachers\n  FROM daily\n)\nSELECT '+(group?group+',\n       ':'')+m.expr+' AS metric_value\nFROM measured'+(filters.length?'\nWHERE '+filters.join('\n  AND '):'')+(group?'\nGROUP BY '+group+'\nORDER BY '+group:'')+';';
+ let out;
+ try{out=Array.from(groups,([k,a])=>{
+  const cutoff=cutoffs.get(period(a[0].dt,g));
+  const v=aggregate(a.map(r=>({...r,end_teachers:r.dt===cutoff?r.teachers:null})));
+  if(v!==null&&!Number.isFinite(v))throw Error('請檢查公式結果或數值範圍。');
+  return [...JSON.parse(k),papersOf(a),teachersAt(a,cutoff)??'NULL','<b style="color:#007369">'+(v===null?'NULL':v.toFixed(2))+'</b>']});}catch(e){$('#out').innerHTML='<p class="error">'+esc(e.message)+'</p>';return}
+ $('#out').innerHTML=(out.length?'<div style="max-height:410px;overflow:auto">'+table([...(g?[g==='週'?'週起始日':'業務日期（'+g+'）']:[]),...keys.map(k=>({department:'學系',campus:'校區',faculty:'學院'})[k]),'新增論文篇數','期末教師人數',esc(m.name)+'（結果）'],out)+'</div>':'<p class="error">沒有符合條件的樣例。請檢查固定與本次條件是否衝突。</p>')+'<details><summary>預覽指標 SQL</summary><pre>'+esc(sql)+'</pre></details>';
+ ready=!!out.length;
+ const total=papersOf(filtered),headcount=teachersAt(filtered,end);
+ if(group&&m.expr===ratio&&filtered.length)$('#out').insertAdjacentHTML('beforeend','<div class="note">整段期間　'+total+' 篇 ÷ '+(headcount??'NULL')+' 人 ＝ <strong class="stat">'+(headcount?(total/headcount).toFixed(2):'NULL')+'</strong>　篇／人</div>');
+ if(release&&ready&&(extra.mode==='sql'||extra.rules.length)){$('#act').innerHTML='<p class="sub">僅固定過濾條件會隨版本發布，本次篩選不會保存。</p>'}
+ if(release&&ready){
+ $('#act').innerHTML+='<label><input id="check" type="checkbox"> 已核對口徑及試算結果</label>　<button class="primary" id="release" disabled>發布 V'+(r.versions.length+1)+'</button>';
+ $('#check').onchange=()=>$('#release').disabled=!$('#check').checked;
+ $('#release').onclick=()=>{if(!ready||!$('#check').checked)return;r.versions.push(structuredClone(m));r.live=true;r.draft=null;go(0);toast('已發布 V'+r.versions.length+'，目錄已更新。')};
+ }
+ }
+ $('#run').onclick=run;if(!release)run();else{clear();$('#out').innerHTML='<p class="sub">請執行試算，確認結果後發布。只有固定過濾條件會寫入版本。</p>'}
+}
+function flow(){
+ main.innerHTML=head('血緣與任務調度','第三期 · 表級血緣與夜間任務模擬，不會改動 Doris 或觸發排程。')+
+ '<section id="chain"><div class="row spread"><h2>研究成果每日彙總</h2>'+tag('模擬業務日 2025-12-01')+'</div><div class="row"><div class="node"><strong>來源資料</strong>ods.publications</div> → <div class="node"><strong>01:00　論文去重明細</strong>dwd.paper_unique</div> → <div class="node"><strong>02:00　研究成果彙總</strong>ads.paper_daily</div></div><p class="sub">觸發時間已到，檢查同一業務日的上游狀態。</p><div class="row">上游狀態 <select id="state">'+opt(['延遲','失敗','成功'])+'</select>'+btn('模擬重試成功','recover()','primary')+btn('預覽回填','preview()')+'</div><div id="events"></div><div id="plan"></div></section><section><h2>自定義 SQL 任務示意</h2><pre>INSERT INTO ads.paper_daily\nSELECT dt, COUNT(*) AS paper_count\nFROM dwd.paper_unique\nWHERE dt = \'${biz_date}\'\nGROUP BY dt;</pre><small>示意任務只顯示邏輯。正式執行需按業務日期控制重複寫入。</small></section>';
+ $('#state').onchange=events;events()
+}
+function events(){let n=$('#state').selectedIndex;$('#events').innerHTML=table(['檢查項目','狀態','處理方式'],[['論文去重明細',tag($('#state').value,n!==2),['等待來源到齊','保留失敗記錄，等待重試','同一業務日已完成'][n]],['研究成果彙總',tag(['等待','暫停','可執行'][n],n!==2),['不提前讀取明細','上游恢復後再檢查','加入執行隊列'][n]]]);$('#plan').innerHTML=''}
+function recover(){$('#state').selectedIndex=2;events();toast('模擬上游恢復，重新判斷下游條件。')}
+function preview(){$('#plan').innerHTML='<div class="note">2025-12-01　回填順序　① 論文去重明細 → ② 研究成果彙總。每一步成功後才可執行下一步。僅供預覽。</div>'}
+go(0)
+</script></html>

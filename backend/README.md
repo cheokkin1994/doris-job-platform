@@ -59,7 +59,7 @@ mvn -f backend/pom.xml -Dtest=OperationFailureTest test
 
 写请求携带 `/api/session` 返回的 CSRF header/token。发布、管理与回填提交须提供 `requestKey`，同一请求重发应复用原 key。查询结果和回填预览保留 10 分钟，大结果集不持久化。
 
-prod 仅使用根目录 `mysql/init.sql` 初始化。`src/main/resources/demo-schema.sql` 仅为 H2 演示建表，不是 MySQL 升级脚本。
+prod 启动时由 Flyway 执行 `src/main/resources/db/migration` 中的版本脚本，已有库请阅读 [MySQL 升級指南](../docs/MySQL升級指南.md)。`src/main/resources/demo-schema.sql` 仅为 H2 演示建表，不是 MySQL 升级脚本。
 
 ## 回填请求
 
@@ -67,7 +67,7 @@ prod 仅使用根目录 `mysql/init.sql` 初始化。`src/main/resources/demo-sc
 
 停止接口需要 CSRF 凭证，按操作 ID 幂等设置持久化的停止标记，将未下发日期设为 `STOPPED`；已下发日期继续查询 Doris，成功就记为 `SUCCEEDED`。读取或重载不重发已下发 SQL，尚未停止的任务可继续尚未下发的后续批次。查询失败保留原状态并返回 `payload.refreshError`。回填结果不使用 `PENDING_CONFIRMATION`；这个状态仍用于原有发布和管理操作。
 
-新建 MySQL 平台库时，`mysql/init.sql` 已包含回填所用的 `STOPPED` 状态。demo 的 H2 枚举在启动时自动升级。具体停止、重试与恢复规则见[功能与实现说明](../docs/功能与实现说明.md)。
+新建 MySQL 平台库时，Flyway V1 已包含回填所用的 `STOPPED` 状态。demo 的 H2 枚举在启动时自动升级。具体停止、重试与恢复规则见[功能与实现说明](../docs/功能与实现说明.md)。
 
 ## 定时 Job 自动重跑
 
@@ -117,9 +117,9 @@ prod 默认开启，后台每 30 分钟查询当前纳管版本的当日 Task（
 - `POST /api/backfills/batch-preview`：接收 `{jobs: [Backfill, ...]}`，返回所有可预览 SQL 和逐 Job issues；有任何 issue 时不可提交。
 - `POST /api/backfills/batch`：接收 `token`、`confirmed`、`requestKey`。先事务性创建批次主记录和所有子请求，再排队执行，返回子请求列表。主类型 `BACKFILL_BATCH` 表示已接收批次，子类型 `BACKFILL` 保存实际执行结果。
 
-每日统计使用表 `daily_overview_snapshot`，业务日期唯一；升级时自动清理同日旧快照及其明细，只保留最新结果。既有 prod 库增加该表的 SQL 见根目录 README；demo 初始化会自动建表。所有产出数据探测只使用只读账号，当前日分区实际有行才算有数，空分区、缺少分区、查询失败分别保留其真实状态。
+每日统计使用表 `daily_overview_snapshot`，业务日期唯一；Flyway V1 定义日期唯一索引；demo 初始化会自动建表。所有产出数据探测只使用只读账号，当前日分区实际有行才算有数，空分区、缺少分区、查询失败分别保留其真实状态。
 
 
 `POST /api/jobs/{id}/actions` 的 DELETE 同时支持未发布草稿；草稿删除操作带 `draftOnly: true`，仅事务性写平台 DELETE 操作记录。草稿不可暂停、恢复；未完成发布会阻止删除。已发布 Job 仍走原有 Doris DROP 流程。两种删除均保留历史配置，需完整名称确认且支持请求键幂等。
 
-页面分页入口为 `BrowseController`；单 Job 配置与版本历史分开读取。`ReadIndexes` 在启动时检查缺失索引并分批补齐旧 Task 时间列。`PlatformStore` 初始化兼容 MySQL 与 H2 的按 Job 操作归属索引字段。升级权限与维护窗口要求见根目录 README。
+页面分页入口为 `BrowseController`；单 Job 配置与版本历史分开读取。`ReadIndexes` 分批补齐旧 Task 时间列。prod 表和索引由 Flyway 管理，H2 保留启动兼容处理。升级权限与维护窗口要求见根目录 README。

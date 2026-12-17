@@ -11,6 +11,11 @@ public class ReadIndexes {
  private final JdbcTemplate db;
  public ReadIndexes(JdbcTemplate db){this.db=db;}
  @EventListener(ApplicationReadyEvent.class) public void ensureIndexes(){
+  if (Boolean.TRUE.equals(db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)
+          c -> c.getMetaData().getDatabaseProductName().equals("H2")))) ensureDemoIndexes();
+  repairSnapshotTimes();
+ }
+ private void ensureDemoIndexes(){
   Map<String,String[]> indexes=Map.of(
    "ix_operation_owner",new String[]{"operation_request","platform_job_id,status,created_at,request_id"},
    "ix_job_created",new String[]{"job_definition","created_at,job_id"},
@@ -43,6 +48,8 @@ public class ReadIndexes {
    }
    db.execute("CREATE UNIQUE INDEX uq_daily_overview_date ON daily_overview_snapshot(business_date)");
   }
+ }
+ private void repairSnapshotTimes(){
   // One-time bounded repair of old snapshots that predate normalized time columns.
   long job=0,task=0;
   for(;;){var rows=db.queryForList("SELECT doris_job_id,doris_task_id,native_fields FROM doris_task_snapshot WHERE cluster_id='default' AND native_created_at IS NULL AND (doris_job_id>? OR (doris_job_id=? AND doris_task_id>?)) ORDER BY doris_job_id,doris_task_id LIMIT 100",job,job,task);if(rows.isEmpty())break;

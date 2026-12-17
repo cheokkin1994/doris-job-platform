@@ -49,12 +49,12 @@ public class PlatformController {
     /** 请求取消只读查询，并返回取消状态。 */
     @DeleteMapping("/queries/{id}") public Map<String,Object> cancel(@PathVariable String id){queries.cancel(id);return Map.of("status","CANCELLED");}
     /** 读取平台标签列表。 */
-    @GetMapping("/tags") public List<Tag> tags(){return store.tags();}
-    public record TagRequest(String name,boolean enabled){}
+    @GetMapping("/tags") public List<TagInfo> tags(){return store.tagInfo();}
+    public record TagRequest(String name,boolean enabled,TagScope scope){}
     /** 校验并新增标签。 */
-    @PostMapping("/tags") public Tag createTag(@RequestBody TagRequest request){return store.saveTag(null,request.name(),request.enabled());}
+    @PostMapping("/tags") public Tag createTag(@RequestBody TagRequest request){return store.saveTag(null,request.name(),request.enabled(),request.scope());}
     /** 更新标签名称及启停状态。 */
-    @PutMapping("/tags/{id}") public Tag updateTag(@PathVariable String id,@RequestBody TagRequest request){return store.saveTag(id,request.name(),request.enabled());}
+    @PutMapping("/tags/{id}") public Tag updateTag(@PathVariable String id,@RequestBody TagRequest request){return store.saveTag(id,request.name(),request.enabled(),request.scope());}
     /** 删除标签并解除当前关联，历史标签快照保留。 */
     @DeleteMapping("/tags/{id}") public Map<String,Object> deleteTag(@PathVariable String id){store.deleteTag(id);return Map.of("deleted",true);}
     /** 读取引用指定标签且尚未删除的 Job。 */
