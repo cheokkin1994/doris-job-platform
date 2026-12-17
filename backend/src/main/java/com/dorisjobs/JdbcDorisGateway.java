@@ -34,7 +34,7 @@ public class JdbcDorisGateway implements DorisGateway, DatasetSource.Reader {
         return connection;
     }
     /** 执行受超时和行数限制的查询，统一包装 Doris SQL 异常。 */
-    private List<Map<String,Object>> rows(String sql, boolean read) {
+    List<Map<String,Object>> rows(String sql, boolean read) {
         try (Connection c = connect(read); Statement s = c.createStatement()) {
             s.setQueryTimeout(config.queryTimeoutSeconds()); s.setMaxRows(10000);
             try (ResultSet rs = s.executeQuery(sql)) { return maps(rs); }

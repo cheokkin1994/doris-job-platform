@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, loadSession, requestKey } from './api'
 import MetricDraftManager from './metrics/MetricDraftManager.vue'
+import TableManager from './components/TableManager.vue'
 import DatasetManager from './metrics/DatasetManager.vue'
 import DomainManager from './metrics/DomainManager.vue'
 import MetricCenter from './metrics/MetricCenter.vue'
@@ -22,7 +23,7 @@ const planned = {
   custom: '自定义任务', schedule: '任务调度', catalog: '指标目录', metrics: '指标管理', domains: '主题域管理',
   assets: '数据目录', datasets: '数据集管理', lineage: '数据血缘',
 }
-const titles = { ...planned, overview: '本日概览', jobs: 'Job 管理', editor: '编辑 Job', query: 'SQL 查询', backfill: '历史回填', releases: '发布记录', runs: '运行记录', backfillRuns: '回填记录', audit: '操作记录', tags: '标签管理', history: '版本历史' }
+const titles = { ...planned, overview: '本日概览', jobs: 'Job 管理', tables: '表管理', editor: '编辑 Job', query: 'SQL 查询', backfill: '历史回填', releases: '发布记录', runs: '运行记录', backfillRuns: '回填记录', audit: '操作记录', tags: '标签管理', history: '版本历史' }
 const view = ref('jobs'), session = ref(null), loading = ref(true), busy = ref(false), error = ref(''), notice = ref('')
 const paging = reactive({ page: 1, total: 0, size: 20 }), historyItems = ref([])
 let browseGeneration = 0, browseTimer
@@ -128,7 +129,8 @@ async function retryBackfillDates(op, dates) { await act(async () => { await api
 function countSteps(op) { const all = op.payload.steps || []; return ['SUCCEEDED', 'FAILED', 'RUNNING', 'QUEUED', 'STOPPED'].map(status => `${statusText(status)} ${details(op).counts?.[status] ?? all.filter(s => s.status === status).length}`).join(' · ') }
 /** 切换功能页并清理提示；记录页进入时同步运行数据。 */
 const trialMetricId = ref('')
-function navigate(next, metricId = '') { trialMetricId.value = metricId; view.value = next; error.value = ''; notice.value = ''; paging.page=1; if (['jobs','releases','runs','backfillRuns','audit','history','tags'].includes(next)) refresh().catch(e=>error.value=e.message) }
+const selectingTable = ref(false)
+function navigate(next, metricId = '') { selectingTable.value = next === 'tables' && view.value === 'editor'; trialMetricId.value = metricId; view.value = next; error.value = ''; notice.value = ''; paging.page=1; if (['jobs','releases','runs','backfillRuns','audit','history','tags'].includes(next)) refresh().catch(e=>error.value=e.message) }
 /** 统一串行处理页面操作、忙碌状态和错误提示。 */
 async function act(work) { if (busy.value) return; busy.value = true; error.value = ''; try { return await work() } catch (e) { error.value = e.message } finally { busy.value = false } }
 /** 并行读取 Job、标签及运行记录，保留远端查询失败的提示。 */
@@ -220,6 +222,12 @@ async function loadTables() {
   try { const [tableList, databaseList] = await Promise.all([api('/tables'), api('/databases')]); tables.value = tableList; databases.value = databaseList }
   catch (e) { metadataError.value = e.message; throw e }
   finally { metadataBusy.value = false }
+}
+async function startTableJob(target) {
+  if (selectingTable.value) navigate('editor')
+  else await openEditor()
+  draft.target = target
+  await loadTables().catch(() => {})
 }
 /** 从当前或回滚版本填充表单，保留版本基线并重置验证结果。 */
 async function openEditor(job = null, source = null) {
@@ -371,6 +379,7 @@ async function opAction(op, action) { await act(async () => { await api(`/operat
 /** 加载会话及初始业务数据；未登录时跳转平台登录页。 */
 function openDemoView() {
   const page = location.hash === '#trial' ? 'catalog' : location.hash.slice(1)
+  if (page === 'tables' && session.value) navigate(page)
   if (session.value?.mode === 'demo' && [...metricViews, 'custom', 'schedule'].includes(page)) navigate(page)
 }
 async function init() {
@@ -423,7 +432,8 @@ onUnmounted(() => { window.removeEventListener('hashchange', openDemoView); disp
         <p v-if="loading" class="empty">正在连接平台服务…</p>
         <section v-else-if="!session" class="panel pad"><h1>后端尚未连接</h1><p>请确认后端服务已经启动。</p><button @click="init">重新连接</button></section>
         <template v-else>
-          <DatasetManager v-if="view === 'datasets' && (session.mode === 'prod' || metadataApi)" :demo="session.mode === 'demo'" />
+          <TableManager v-if="view === 'tables'" :selecting="selectingTable" @back="navigate('editor')" :demo="session.mode === 'demo'" @job="startTableJob" />
+          <DatasetManager v-else-if="view === 'datasets' && (session.mode === 'prod' || metadataApi)" :demo="session.mode === 'demo'" />
           <MetricDraftManager v-else-if="['metrics','catalog'].includes(view) && (session.mode === 'prod' || metadataApi)" :key="view" :directory="view==='catalog'"
             :trial-id="trialMetricId" @draft-trial="id => navigate('metrics', id)" />
           <DomainManager v-else-if="view === 'domains' && (session.mode === 'prod' || metadataApi)" />
@@ -443,7 +453,7 @@ onUnmounted(() => { window.removeEventListener('hashchange', openDemoView); disp
           <section v-if="view === 'editor'">
             <div class="hero"><div><h1>{{ draft.rollbackFrom ? '回滚历史版本' : draft.jobId ? '编辑 Job' : '新增 Job' }}</h1><p>填写配置 → 验证 → 试跑 → 确认 → 发布</p></div><button @click="navigate('jobs')">返回列表</button></div>
             <p v-if="draft.rollbackFrom" class="alert">从 v{{ draft.rollbackFrom }} 恢复配置，发布后创建新版本。已写入的业务数据不会撤销，请检查历史调度时间。</p>
-            <div class="stack"><div class="panel pad"><div class="fields"><label>自定义 Job 名称 *<input v-model="draft.name" maxlength="256" placeholder="例如：每日汇总任务"></label><label>编写方式<select v-model="draft.mode"><option value="TEMPLATE">使用模板</option><option value="FULL_SQL">完整 CREATE JOB SQL</option></select></label><label>目标表 *<input v-model="draft.target" list="tables" placeholder="搜索 Doris 现有表"></label><label>业务日期字段 *<input v-model="draft.dateColumn" list="columns"></label></div><datalist id="tables"><option v-for="table in tables" :key="table.name" :value="table.name" /></datalist><datalist id="columns"><option v-for="column in tables.find(t => t.name === draft.target)?.columns || []" :key="column" :value="column" /></datalist><button class="spaced" :disabled="busy" @click="act(loadTables)">重载表列表</button></div>
+            <div class="stack"><div class="panel pad"><div class="fields"><label>自定义 Job 名称 *<input v-model="draft.name" maxlength="256" placeholder="例如：每日汇总任务"></label><label>编写方式<select v-model="draft.mode"><option value="TEMPLATE">使用模板</option><option value="FULL_SQL">完整 CREATE JOB SQL</option></select></label><label for="job-target"><span>目标表 * <button aria-label="选表 / 建表" v-if="session.mode==='prod'" class="link" type="button" @click.prevent="navigate('tables')">选表 / 建表</button></span><input id="job-target" v-model="draft.target" list="tables" placeholder="搜索 Doris 现有表"></label><label>业务日期字段 *<input v-model="draft.dateColumn" list="columns"></label></div><datalist id="tables"><option v-for="table in tables" :key="table.name" :value="table.name" /></datalist><datalist id="columns"><option v-for="column in tables.find(t => t.name === draft.target)?.columns || []" :key="column" :value="column" /></datalist><button class="spaced" :disabled="busy" @click="act(loadTables)">重载表列表</button></div>
               <div class="panel pad"><label>任务备注（可选）<textarea v-model="draft.description" rows="3" maxlength="2000" placeholder="说明任务用途、数据口径或注意事项" /></label><div v-if="draft.jobId" class="actions spaced"><button :disabled="busy || draft.description === savedDescription" @click="saveJobDescription">保存任务备注</button><span class="muted">仅修改备注可直接保存，无需发布。</span></div><p v-else class="muted">备注随验证保存，可留空，最多 2000 字。</p></div>
               <div v-if="draft.mode === 'TEMPLATE'" class="panel pad"><h2>调度设置</h2><div class="fields spaced"><label>调度类型<select v-model="draft.schedule.type"><option value="EVERY">周期执行 EVERY</option><option value="AT">一次执行 AT</option></select></label><template v-if="draft.schedule.type === 'EVERY'"><label>间隔 *<input v-model.number="draft.schedule.interval" type="number" min="1"></label><label>时间单位<select v-model="draft.schedule.unit"><option value="WEEK">周</option><option value="DAY">天</option><option value="HOUR">小时</option><option value="MINUTE">分钟</option></select></label><label>开始时间（可选）<input v-model="draft.schedule.starts" type="datetime-local" step="1"></label><label>结束时间（可选）<input v-model="draft.schedule.ends" type="datetime-local" step="1"></label></template><label v-else>执行时间 *<input v-model="draft.schedule.at" type="datetime-local" step="1"></label></div><p class="muted">Asia/Shanghai；未指定开始时间时，验证会生成首次执行时间并展示在 SQL 预览中。</p><label>计算 SQL *<textarea v-model="draft.computeSql" rows="8" spellcheck="false" /></label></div>
               <div v-else class="panel pad"><label>完整 Job SQL *<textarea v-model="draft.nativeSql" rows="12" spellcheck="false" placeholder="CREATE JOB ... ON SCHEDULE ... DO INSERT INTO 库.表 SELECT ..." /></label><p class="muted">平台保留原始 SQL，并在验证后展示实际发布语句。暂不支持的语法会明确提示。</p></div>

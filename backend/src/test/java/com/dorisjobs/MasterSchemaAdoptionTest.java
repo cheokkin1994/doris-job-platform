@@ -42,6 +42,9 @@ class MasterSchemaAdoptionTest {
                 assertThat(rs.getString(1)).isEqualTo("2");
                 assertThat(rs.getString(2)).isEqualTo("SQL");
                 assertThat(rs.getBoolean(3)).isTrue();
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).isEqualTo("3");
+                assertThat(rs.getBoolean(3)).isTrue();
                 assertThat(rs.next()).isFalse();
             }
             try(var rs=s.executeQuery("SELECT tag_scope FROM tag_definition WHERE tag_id=1")){
