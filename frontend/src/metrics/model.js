@@ -1,4 +1,5 @@
-import { offset, isDate, units, dateWhere, bucket, emptyDates } from './dates.js'
+import { resolvePartitionRule } from './dates.js'
+import { shortcuts, offset, isDate, units, dateWhere, bucket, emptyDates } from './dates.js'
 import { compileSQL } from './expression.js'
 
 export const copy = (obj) => JSON.parse(JSON.stringify(obj))
@@ -130,9 +131,7 @@ export function dataset(source, index) {
     fields: copy(fields),
     frequency: '每日',
     owner: 'ITDO',
-    partition: '最新分区',
-    start: '2026-06-30',
-    end: '2026-06-30',
+    partitionColumn: 'dt',
   }
 }
 export function seed() {
@@ -141,7 +140,7 @@ export function seed() {
     ['HR', '人力资源', '人力资源处', '李老师'],
     ['EDU', '教学质量', '教务处', '王老师'],
     ['STU', '学生管理', '学生事务处', '林老师'],
-  ].map(([code, name, dept, owner], i) => ({ code, name, dept, owner, sort: i + 1, enabled: true, desc: '' }))
+  ].map(([code, name, dept, owner]) => ({ code, name, dept, owner, enabled: true, desc: '' }))
   const sets = Object.keys(sources).slice(0, 3).map(dataset)
   const metrics = []
   function add(name, code, d, s, unit, definition, field, fn = 'SUM', expr = '', direct = false) {
@@ -240,7 +239,8 @@ function literal(value, field) {
 export function condition(filter, ds) {
   if (filter.manual) return filter.sql.trim()
   return filter.rules
-    .map(({ id, op, value, end }) => {
+    .map(({ id, op, value, end, preset }) => {
+      if (preset) [value, end] = shortcuts()[preset]
       const f = ds.fields.find((x) => x.id === id && x.filter)
       if (!f) throw Error('请选择可筛选字段')
       const left = id + ' ' + op + ' '
@@ -264,24 +264,27 @@ export function condition(filter, ds) {
     .join(' ' + filter.join + ' ')
 }
 export function partitionDays(ds) {
-  return [...new Set(sources[ds.source].data.map((row) => row.dt).filter(Boolean))].sort().reverse()
+  return [...new Set(sources[ds.source].data.map((row) => row[ds.partitionColumn]).filter(Boolean))].sort().reverse()
 }
 export function partitionLabel(rule) {
   if (rule.partition === '指定分区') return '指定分区 ' + rule.start
   if (rule.partition === '分区范围') return rule.start + ' 至 ' + rule.end
   return rule.partition
 }
-export function partition(ds, rule = ds) {
+export function partition(ds, rule = { partition: '最新分区' }) {
+  const col = ds.partitionColumn
+  if (!col) return ''
+  rule = resolvePartitionRule(rule)
   const { start, end } = rule
   if (rule.partition === '分区范围' && (!start || !end || start > end)) throw Error('请检查分区起止日期')
 
   switch (rule.partition) {
     case '最新分区':
-      return 'dt = (SELECT MAX(dt) FROM ' + ds.source + ')'
+      return col + ' = (SELECT MAX(' + col + ') FROM ' + ds.source + ')'
     case '指定分区':
-      return "dt = '" + start + "'"
+      return col + " = '" + start + "'"
     case '分区范围':
-      return "dt BETWEEN '" + start + "' AND '" + end + "'"
+      return col + " BETWEEN '" + start + "' AND '" + end + "'"
     default:
       return ''
   }
@@ -289,6 +292,12 @@ export function partition(ds, rule = ds) {
 // Add sample date fields to previous local demos without overwriting custom settings.
 export function upgradeDates(db) {
   function extend(ds) {
+    if (ds) {
+      ds.partitionColumn ??= 'dt'
+      delete ds.partition
+      delete ds.start
+      delete ds.end
+    }
     if (ds?.source !== 'ads.research_output') return []
     const fields = sources[ds.source].fields.filter((f) => isDate(f) && !ds.fields.some((x) => x.id === f.id))
     ds.fields.push(...copy(fields))
@@ -299,11 +308,20 @@ export function upgradeDates(db) {
   for (const r of db.metrics) {
     for (const m of [...r.versions, r.draft].filter(Boolean)) {
       for (const rule of m.fixed.rules) {
-        if (rule.op === 'BETWEEN' && rule.end === undefined) {
+        if (!rule.preset && rule.op === 'BETWEEN' && rule.end === undefined) {
           const [start, end] = String(rule.value).split(/[,，]/)
           rule.value = start.trim()
           rule.end = end?.trim() || ''
         }
+      }
+    }
+  }
+  // Keep old sample policies on each metric before dropping dataset defaults.
+  for (const record of db.metrics) {
+    for (const metric of [...record.versions, record.draft].filter(Boolean)) {
+      const ds = metric.snapshot || db.sets.find(d => d.code === metric.dataset)
+      if (ds?.partition && !metric.partitionOverride) {
+        metric.partitionOverride = { partition: ds.partition, start: ds.start, end: ds.end }
       }
     }
   }
@@ -327,7 +345,7 @@ export function trialDataset(m, ds) {
 export function query(m, ds, keys = [], extra = emptyFilter(), dates = emptyDates()) {
   const direct = m.mode === 2
   const labels = direct ? [...new Set([...keys, ...m.allowed])] : keys
-  const partitionSQL = partition(ds, dates.partitionOverride || m.partitionOverride || ds)
+  const partitionSQL = partition(ds, dates.partitionOverride || m.partitionOverride || undefined)
   const filters = [partitionSQL, condition(m.fixed, ds), condition(extra, trialDataset(m, ds))].filter(
     Boolean
   )
@@ -358,7 +376,7 @@ export function evaluate(m, ds, keys = [], extra = emptyFilter(), dates = emptyD
   const { sql, labels, periods, partitionSQL } = query(m, ds, keys, extra, dates)
   const data = sources[ds.source].data
   const latest = partitionDays(ds)[0]
-  const where = partitionSQL.replace('(SELECT MAX(dt) FROM ' + ds.source + ')', "'" + latest + "'")
+  const where = partitionSQL.replace('(SELECT MAX(' + ds.partitionColumn + ') FROM ' + ds.source + ')', "'" + latest + "'")
   const refs = new Set()
   const filters = [m.fixed, extra]
     .map((f, i) => {
@@ -371,7 +389,7 @@ export function evaluate(m, ds, keys = [], extra = emptyFilter(), dates = emptyD
       c.refs.forEach((id) => refs.add(id))
       return c.get
     })
-  if (where) filters.push(compileSQL(where, false, [{ id: 'dt', filter: true }]).get)
+  if (where) filters.push(compileSQL(where, false, [{ id: ds.partitionColumn, filter: true }]).get)
   const filtered = data.filter((row) => filters.every((f) => f(row)))
   const direct = m.mode === 2
   if (!m.allowed.every((id) => ds.fields.some((f) => f.id === id && f.group)))

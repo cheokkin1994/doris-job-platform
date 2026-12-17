@@ -8,8 +8,30 @@ export function offset(day, days) {
   d.setUTCDate(d.getUTCDate() + days)
   return iso(d)
 }
+export const partitionModes = {
+  LATEST: '最新分区', TODAY: '今天', YESTERDAY: '昨天', LAST_7: '近7天',
+  LAST_30: '近30天', LAST_MONTH: '最近一个月', DAY: '指定分区', RANGE: '分区范围', ALL: '无限制',
+}
+
+export function resolvePartitionRule(rule, now = new Date()) {
+  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  const range = start => ({ partition: '分区范围', start, end: today })
+  switch (rule.partition) {
+    case '今天': return { partition: '指定分区', start: today }
+    case '昨天': return { partition: '指定分区', start: offset(today, -1) }
+    case '近7天': return range(offset(today, -6))
+    case '近30天': return range(offset(today, -29))
+    case '最近一个月': {
+      const last = offset(today.slice(0, 7) + '-01', -1)
+      const previous = last.slice(0, 8) + today.slice(8)
+      return range(offset(previous > last ? last : previous, 1))
+    }
+    default: return rule
+  }
+}
+
 export function shortcuts(now = new Date()) {
-  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Macau' })
+  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
   const year = Number(today.slice(0, 4))
   const month = today.slice(0, 7) + '-01'
   const previous = offset(month, -1)
@@ -58,4 +80,23 @@ export function bucket(value, unit) {
     return day.slice(0, 5) + String(1 + 3 * Math.floor((Number(day.slice(5, 7)) - 1) / 3)).padStart(2, '0') + '-01'
   if (unit === 'year') return day.slice(0, 4) + '-01-01'
   return day
+}
+
+// Build request-only overrides, retaining each source's own partition column.
+export function trialPartitions(leaves, strategy, shared, overrides) {
+  const result = {}
+  if (strategy === 'inherit') return result
+  for (const leaf of leaves) {
+    const column = leaf.config.partition?.column
+    if (!column) continue
+    const choice = strategy === 'shared' ? shared : overrides[leaf.id]
+    if (!choice?.mode) continue
+    const { mode } = choice
+    const start = ['DAY', 'RANGE'].includes(mode) ? choice.start : null
+    const end = mode === 'RANGE' ? choice.end : null
+    if (mode === 'DAY' && !start) throw Error(leaf.code + ' 请选择分区日期')
+    if (mode === 'RANGE' && (!start || !end || end < start)) throw Error(leaf.code + ' 请核对分区范围')
+    result[leaf.id] = { column, mode, start, end }
+  }
+  return result
 }

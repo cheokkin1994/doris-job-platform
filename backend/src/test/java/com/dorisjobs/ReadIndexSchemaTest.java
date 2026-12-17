@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 
 class ReadIndexSchemaTest {
     @Test void freshDatabaseIncludesAllStartupReadIndexesAndTheirColumns() throws Exception {
-        String sql=Files.readString(Path.of("../mysql/init.sql"));
+        String sql=Files.readString(Path.of("src/main/resources/db/migration/V1__platform_schema.sql"));
         String source=Files.readString(Path.of("src/main/java/com/dorisjobs/ReadIndexes.java"));
         Matcher entry=Pattern.compile("\"(ix_\\w+)\",new String\\[\\]\\{\"(\\w+)\",\"([^\"]+)\"\\}").matcher(source);
         int count=0;

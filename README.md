@@ -26,7 +26,7 @@ docker compose up -d --build
 | `demo` | 使用本地演示数据，不连接真实 Doris |
 | `prod` | 连接配置的 MySQL 和 Doris，可用于联调或实际部署 |
 
-prod 首次部署请参考 [部署与配置](docs/部署与配置.md)，填写平台账号及数据库连接，并初始化独立的平台 MySQL 库。
+prod 首次部署请参考 [部署与配置](docs/部署与配置.md)，填写平台账号及数据库连接，并建立独立的空 MySQL 库。prod 启动时使用 Flyway 管理表结构。**已部署 master 的服务器首次升级请先看 [MySQL 升級指南](docs/MySQL升級指南.md)**。
 
 ## 配置样例
 

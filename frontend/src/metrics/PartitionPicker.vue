@@ -1,4 +1,5 @@
 <script setup>
+import { partitionModes, resolvePartitionRule } from './dates.js'
 import { computed, ref } from 'vue'
 import { partitionDays, partitionLabel } from './model.js'
 
@@ -6,40 +7,39 @@ const props = defineProps({ dataset: Object, inherited: Object, trial: Boolean }
 const choice = defineModel()
 const expanded = ref(false)
 const days = computed(() => partitionDays(props.dataset))
-const effective = computed(() => choice.value || props.inherited)
+const effective = computed(() => choice.value || props.inherited || { partition: '最新分区' })
 const matching = computed(() => {
-  const { partition, start, end } = effective.value
+  const { partition, start, end } = resolvePartitionRule(effective.value)
   if (partition === '最新分区') return days.value.slice(0, 1)
   if (partition === '指定分区') return days.value.filter((day) => day === start)
   if (partition === '分区范围') return days.value.filter((day) => day >= start && day <= end)
   return days.value
 })
 function change(partition) {
-  choice.value = partition ? { partition, start: days.value[0], end: days.value[0] } : null
+  choice.value = partition ? { partition } : null
+  if (['指定分区', '分区范围'].includes(partition)) choice.value.start = days.value[0]
+  if (partition === '分区范围') choice.value.end = days.value[0]
 }
 </script>
 
 <template>
-  <div v-if="trial" class="partition-summary">
+  <div v-if="trial && dataset.partitionColumn" class="partition-summary">
     <span>生产分区　{{ effective.partition }}（{{ matching.join('、') || '无匹配分区' }}）</span>
     <span v-if="choice">仅本次</span>
     <button class="link" :aria-expanded="expanded" @click="expanded = !expanded">
       {{ expanded ? '收起' : '修改' }}
     </button>
   </div>
-  <div v-if="!trial || expanded" class="partition-picker" :class="{ override: trial }">
+  <div v-if="dataset.partitionColumn && (!trial || expanded)" class="partition-picker" :class="{ override: trial }">
     <label
       >{{ trial ? '本次分区读取（不保存）' : '分区读取策略' }}
       <select
         :aria-label="trial ? '本次分区读取' : '分区读取策略'"
-        :value="choice?.partition || ''"
+        :value="choice?.partition || (trial ? '' : '最新分区')"
         @change="change($event.target.value)"
       >
-        <option value="">{{ trial ? '沿用指标' : '继承数据集' }}：{{ partitionLabel(inherited) }}</option>
-        <option>最新分区</option>
-        <option>指定分区</option>
-        <option>分区范围</option>
-        <option>无限制</option>
+        <option v-if="trial" value="">沿用指标：{{ partitionLabel(inherited) }}</option>
+        <option v-for="label in partitionModes" :key="label">{{ label }}</option>
       </select>
     </label>
     <label v-if="choice?.partition === '指定分区'"
@@ -53,7 +53,7 @@ function change(partition) {
       <label>分区止日<input type="date" v-model="choice.end" /></label>
     </template>
     <span v-if="!trial" class="hint" role="status"
-      >实际分区 dt　<b>{{ matching.join('、') || '无匹配分区' }}</b></span
+      >实际分区 {{ dataset.partitionColumn }}　<b>{{ matching.join('、') || '无匹配分区' }}</b></span
     >
   </div>
 </template>

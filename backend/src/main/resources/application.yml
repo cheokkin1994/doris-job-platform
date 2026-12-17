@@ -4,6 +4,8 @@ server:
   error:
     include-message: never
 spring:
+  flyway:
+    enabled: false
   profiles:
     default: demo
   jackson:
@@ -24,7 +26,7 @@ platform:
     delay-seconds: ${JOB_RETRY_DELAY_SECONDS:60}
     poll-interval-seconds: ${JOB_RETRY_POLL_INTERVAL_SECONDS:1800}
   doris:
-    url: ${DORIS_JDBC_URL:jdbc:mysql://localhost:9030/dws?useSSL=false&allowMultiQueries=false&connectTimeout=5000&socketTimeout=40000&serverTimezone=Asia/Shanghai}ska
+    url: ${DORIS_JDBC_URL:jdbc:mysql://localhost:9030/dws?useSSL=false&allowMultiQueries=false&connectTimeout=5000&socketTimeout=40000&serverTimezone=Asia/Shanghai}
     database: ${DORIS_DATABASE:dws}
     username: ${DORIS_USERNAME:}
     password: ${DORIS_PASSWORD:}

@@ -31,6 +31,7 @@ function operators(r) {
   return [...ops, 'IS NULL', 'IS NOT NULL']
 }
 function changeField(r) {
+  r.preset = null
   const wasRange = r.op === 'BETWEEN' && r.end !== undefined && /^\d{4}-/.test(r.value)
   if (dateRule(r) && wasRange) return
   Object.assign(r, { op: dateRule(r) ? 'BETWEEN' : '=', value: '', end: '' })
@@ -40,7 +41,10 @@ function add() {
   filter.value.rules.push({ id: f.id, op: isDate(f) ? 'BETWEEN' : '=', value: '', end: '' })
 }
 function pick(r, [start, end]) {
-  Object.assign(r, { op: 'BETWEEN', value: start, end })
+  Object.assign(r, { op: 'BETWEEN', value: start, end, preset: null })
+}
+function dynamic(r, name) {
+  Object.assign(r, { preset: name, value: null, end: null })
 }
 function inputType(r) {
   if (['IN', 'NOT IN', 'LIKE'].includes(r.op)) return 'text'
@@ -50,6 +54,8 @@ const error = ref('')
 function manual() {
   error.value = ''
   try {
+    if (!filter.value.sql && filter.value.rules.some(r => r.preset))
+      throw Error('动态日期不会转成固定 SQL。请自行填写表达式，或切回条件配置保留动态规则。')
     if (!filter.value.sql) filter.value.sql = condition(filter.value, props.ds)
   } catch (e) {
     error.value = e.message
@@ -81,14 +87,19 @@ function manual() {
       <select aria-label="筛选字段" v-model="r.id" @change="changeField(r)">
         <option v-for="f in columns" :value="f.id">{{ f.label }}</option>
       </select>
-      <select aria-label="运算符" v-model="r.op">
+      <select aria-label="运算符" v-model="r.op" @change="r.preset = null">
         <option v-for="op in operators(r)" :value="op">
           {{ (dateRule(r) && dateNames[op]) || names[op] || op }}
         </option>
       </select>
       <div class="values">
         <template v-if="!r.op.includes('NULL')">
-          <div class="rule-value">
+          <div v-if="r.preset" class="rule-value dynamic-range">
+            <strong>动态 · {{ r.preset }}</strong>
+            <span class="hint">{{ shortcuts()[r.preset]?.join(' 至 ') }}</span>
+            <button class="link" @click="pick(r, shortcuts()[r.preset])">改为固定日期</button>
+          </div>
+          <div v-else class="rule-value">
             <select v-if="field(r)?.type === 'BOOLEAN'" v-model="r.value" aria-label="过滤值">
               <option disabled value="">请选择</option><option value="TRUE">是</option><option value="FALSE">否</option>
             </select>
@@ -117,7 +128,7 @@ function manual() {
             >
               示例年度 2025
             </button>
-            <button v-for="(range, name) in shortcuts()" @click="pick(r, range)">{{ name }}</button>
+            <button v-for="name in Object.keys(shortcuts())" :aria-pressed="r.preset === name" :class="{on:r.preset===name}" @click="dynamic(r, name)">{{ name }}</button>
           </div>
           <span class="hint" v-if="r.id === 'dt'">与来源分区条件同时生效</span>
         </template>

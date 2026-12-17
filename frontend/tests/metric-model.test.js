@@ -77,7 +77,8 @@ test('source checks respect the configured partition and detect schema drift', (
   assert.throws(() => verify(ds, 'partition'), /分区字段/)
   assert.throws(() => verify(ds, 'missing'), /找不到/)
   assert.throws(() => verify(ds, 'denied'), /读取权限/)
-  assert.throws(() => verify({ ...ds, partition: '指定分区', start: '2020-01-02' }, 'original'), /分区没有/)
+  assert.throws(() => verify({ ...ds, partitionColumn: 'faculty' }, 'original'), /分区字段/)
+  assert.equal(verify({ ...ds, partitionColumn: '' }, 'original').selected.length, 0)
   assert.equal(health(ds, 'extended', metrics), '结构有变更')
   const next = { ...ds, fields: compare(ds, 'extended', metrics).merged }
   assert.equal(health(next, 'extended', metrics), '正常')
@@ -110,4 +111,30 @@ test('restricted trial fields apply to manual SQL without changing the fixed pre
   m.filterFields = ['faculty']
   assert.deepEqual(evaluate(m, m.snapshot).results, [['212']])
   assert.throws(() => evaluate(m, m.snapshot, [], { manual: true, sql: "campus = '主校区'" }), /campus/)
+})
+
+test('rolling partitions follow Shanghai midnight and clamp the previous month', async () => {
+  const { resolvePartitionRule } = await import('../src/metrics/dates.js')
+  const resolve = partition => resolvePartitionRule({ partition }, new Date('2024-03-30T16:00:00Z'))
+  assert.equal(resolve('今天').start, '2024-03-31')
+  assert.equal(resolve('昨天').start, '2024-03-30')
+  assert.equal(resolve('近7天').start, '2024-03-25')
+  assert.equal(resolve('近30天').start, '2024-03-02')
+  assert.equal(resolve('最近一个月').start, '2024-03-01')
+})
+
+test('shared trial partition uses each source column and ignores unpartitioned sources', async () => {
+  const { trialPartitions } = await import('../src/metrics/dates.js')
+  const leaves = ['dt', 'batch_day', null].map((column, id) => ({ id, config: { partition: { column } } }))
+  const shared = { mode: 'LATEST', start: '2026-06-29' }
+  const separate = { 1: { mode: 'DAY', start: '2026-06-30' } }
+  assert.deepEqual(trialPartitions(leaves, 'shared', shared, separate), {
+    0: { column: 'dt', mode: 'LATEST', start: null, end: null },
+    1: { column: 'batch_day', mode: 'LATEST', start: null, end: null },
+  })
+  assert.deepEqual(trialPartitions(leaves, 'inherit', shared, separate), {})
+  assert.deepEqual(trialPartitions(leaves, 'individual', shared, separate), {
+    1: { column: 'batch_day', mode: 'DAY', start: '2026-06-30', end: null },
+  })
+  assert.throws(() => trialPartitions(leaves, 'shared', { mode: 'RANGE' }, separate), /分区范围/)
 })
