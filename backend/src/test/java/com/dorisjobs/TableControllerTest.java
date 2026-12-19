@@ -17,11 +17,13 @@ class TableControllerTest {
     private final JdbcDorisGateway doris = mock(JdbcDorisGateway.class);
     private final JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1"));
-    private final TableController controller = new TableController(doris,db,new SqlPolicy());
+    private final TableChangeTracker tracker = new TableChangeTracker(doris,db,new SqlPolicy());
+    private final TableController controller = new TableController(doris,db,new SqlPolicy(),tracker);
     private String snapshot;
 
     @BeforeEach void setup() {
-        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V3__table_changes.sql")).execute(db.getDataSource());
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V3__table_changes.sql"),
+                new ClassPathResource("db/migration/V4__table_change_progress.sql")).execute(db.getDataSource());
         db.execute("CREATE TABLE target_binding(job_id INT,target_id INT,db_name VARCHAR,table_name VARCHAR)");
         db.execute("CREATE TABLE job_definition(job_id INT,job_name VARCHAR)");
         db.execute("CREATE TABLE target_activation(target_id INT)");
@@ -67,5 +69,50 @@ class TableControllerTest {
                 "ADD PARTITION p VALUES [('2026-04-31'), ('2026-05-02'))","ADD COLUMN a INT -- comment")) {
             assertThatThrownBy(()->confirmed("ALTER",clause)).isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    @Test void batchChecksEveryClauseAndResolvesPositionsBeforeTypeChanges() {
+        var clauses = List.of("MODIFY COLUMN papers BIGINT NULL","DROP COLUMN obsolete",
+                "ADD COLUMN citations INT NULL AFTER papers");
+        var input = new Change(TARGET,"COLUMNS","",snapshot,null,clauses);
+        var plan = controller.preview(input, USER);
+        assertThat(plan.sql()).containsSubsequence("ADD COLUMN citations","MODIFY COLUMN papers","DROP COLUMN obsolete");
+        db.update("INSERT INTO metric_dataset VALUES(1,'科研','RES','ads','output',NULL)");
+        var confirmed = new Change(TARGET,"COLUMNS","",snapshot,plan.token(),clauses);
+        assertThatThrownBy(()->controller.execute(confirmed,USER)).hasMessageContaining("关联");
+        assertThatThrownBy(()->controller.preview(new Change(TARGET,"COLUMNS","",snapshot,null,
+                List.of("ADD COLUMN a INT","DROP COLUMN b; DROP TABLE ads.other")),USER))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(doris,never()).write(anyString());
+    }
+
+    private void job(String id, String state) {
+        when(doris.rows(startsWith("SHOW ALTER"),eq(false))).thenReturn(
+                List.of(Map.of("JobId",id,"State",state,"Progress","1/2","Msg","")));
+    }
+
+    @Test void waitsForNewJobThenTracksOnlyItsId() {
+        job("41","FINISHED");
+        controller.execute(confirmed("ALTER","ADD COLUMN papers INT"),USER);
+        tracker.reconcile();
+        assertThat(db.queryForObject("SELECT state FROM table_change",String.class)).isEqualTo("RUNNING");
+        job("42","RUNNING");
+        tracker.reconcile();
+        assertThat(db.queryForObject("SELECT doris_job_id FROM table_change",Long.class)).isEqualTo(42);
+        job("43","FINISHED");
+        tracker.reconcile();
+        assertThat(db.queryForObject("SELECT state FROM table_change",String.class)).isEqualTo("RUNNING");
+        job("42","CANCELLED");
+        tracker.reconcile();
+        assertThat(db.queryForObject("SELECT state FROM table_change",String.class)).isEqualTo("FAILED");
+        verify(doris,times(1)).write(anyString());
+    }
+
+    @Test void ambiguousJobsAreNeverMarkedSuccessful() {
+        controller.execute(confirmed("ALTER","ADD COLUMN papers INT"),USER);
+        when(doris.rows(startsWith("SHOW ALTER"),eq(false))).thenReturn(List.of(
+                Map.of("JobId","12","State","FINISHED"),Map.of("JobId","13","State","FINISHED")));
+        tracker.reconcile();
+        assertThat(db.queryForObject("SELECT state FROM table_change",String.class)).isEqualTo("CHECK_REQUIRED");
     }
 }

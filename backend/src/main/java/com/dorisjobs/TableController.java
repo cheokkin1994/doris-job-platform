@@ -16,9 +16,11 @@ public class TableController {
     private final JdbcDorisGateway doris;
     private final JdbcTemplate db;
     private final SqlPolicy policy;
+    private final TableChangeTracker tracker;
     private final String secret = UUID.randomUUID().toString();
 
-    public TableController(JdbcDorisGateway doris, JdbcTemplate db, SqlPolicy policy) {
+    public TableController(JdbcDorisGateway doris, JdbcTemplate db, SqlPolicy policy, TableChangeTracker tracker) {
+        this.tracker = tracker;
         this.doris = doris;
         this.db = db;
         this.policy = policy;
@@ -27,9 +29,26 @@ public class TableController {
     @GetMapping
     public Map<String,Object> list() {
         var databases = doris.databases();
-        var tables = doris.rows("SELECT TABLE_SCHEMA,TABLE_NAME,TABLE_COMMENT FROM information_schema.tables WHERE ENGINE IN ('Doris','OLAP') AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_SCHEMA,TABLE_NAME",true)
-                .stream().filter(r -> databases.contains(field(r,"TABLE_SCHEMA")))
-                .map(r -> Map.of("name",field(r,"TABLE_SCHEMA")+"."+field(r,"TABLE_NAME"),"comment",field(r,"TABLE_COMMENT"))).toList();
+        var jobs = new HashMap<String,Long>();
+        db.query("""
+                SELECT t.db_name,t.table_name,COUNT(DISTINCT t.job_id)
+                FROM target_binding t JOIN target_activation a ON a.target_id=t.target_id
+                GROUP BY t.db_name,t.table_name
+                """, rs -> { jobs.put(rs.getString(1)+"."+rs.getString(2),rs.getLong(3)); });
+        var tables = doris.rows("""
+                SELECT t.TABLE_SCHEMA,t.TABLE_NAME,t.TABLE_COMMENT,t.TABLE_ROWS,t.DATA_LENGTH,
+                       o.TABLE_MODEL,o.PARTITION_NUM
+                FROM information_schema.tables t LEFT JOIN information_schema.table_options o
+                  ON t.TABLE_SCHEMA=o.TABLE_SCHEMA AND t.TABLE_NAME=o.TABLE_NAME
+                WHERE t.ENGINE IN ('Doris','OLAP') AND t.TABLE_TYPE='BASE TABLE'
+                ORDER BY t.TABLE_SCHEMA,t.TABLE_NAME
+                """,true).stream().filter(r -> databases.contains(field(r,"TABLE_SCHEMA")))
+                .map(r -> {
+                    String name = field(r,"TABLE_SCHEMA")+"."+field(r,"TABLE_NAME");
+                    return Map.of("name",name,"comment",field(r,"TABLE_COMMENT"),"model",field(r,"TABLE_MODEL"),
+                            "partitions",field(r,"PARTITION_NUM"),"rows",field(r,"TABLE_ROWS"),
+                            "bytes",field(r,"DATA_LENGTH"),"jobs",jobs.getOrDefault(name,0L));
+                }).toList();
         return Map.of("databases",databases,"tables",tables);
     }
 
@@ -64,10 +83,20 @@ public class TableController {
 
     @GetMapping("/history")
     public List<Map<String,Object>> history(@RequestParam String target) {
-        String query = "SELECT target_name,actor,ddl_sql,state,detail,created_at FROM table_change ";
-        String order = " ORDER BY created_at DESC LIMIT 50";
-        if (target.isEmpty()) return db.queryForList(query + order);
-        return db.queryForList(query + "WHERE target_name=?" + order,target);
+        String query = """
+                SELECT change_id,target_name,actor,ddl_sql,state,detail,created_at,doris_job_id,progress
+                FROM table_change
+                """;
+        String filter = target.isEmpty() ? "" : " WHERE target_name=?";
+        Object[] args = target.isEmpty() ? new Object[0] : new Object[]{target};
+        return db.query(query+filter+" ORDER BY created_at DESC LIMIT 50", (rs,i) -> {
+            Map<String,Object> row = new LinkedHashMap<>();
+            for (String key : List.of("change_id","target_name","actor","ddl_sql","state","detail","progress"))
+                row.put(key,rs.getString(key));
+            row.put("job_id",rs.getString("doris_job_id"));
+            row.put("created_at",rs.getTimestamp("created_at").toInstant().toString());
+            return row;
+        },args);
     }
 
     @GetMapping("/detail")
@@ -77,7 +106,7 @@ public class TableController {
         String table = policy.table(target);
         var columns = doris.rows("SHOW FULL COLUMNS FROM "+table,true).stream()
                 .map(r -> Map.of("name",field(r,"Field"),"type",field(r,"Type"),"nullable",field(r,"Null"),
-                        "key",field(r,"Key"),"comment",field(r,"Comment"),"defaultValue",field(r,"Default"))).toList();
+                        "extra",field(r,"Extra"),"key",field(r,"Key"),"comment",field(r,"Comment"),"defaultValue",field(r,"Default"),"emptyDefault","".equals(r.get("Default")))).toList();
         return Map.of("ddl",ddl,"columns",columns,"dependencies",dependencies(target),
                 "snapshot",hash(ddl),"history",history(target));
     }
@@ -91,9 +120,7 @@ public class TableController {
     @GetMapping("/progress")
     public List<Map<String,Object>> progress(@RequestParam String target) {
         require(!definition(target).isBlank(),"表不存在");
-        String[] parts = target.split("[.]");
-        return doris.rows("SHOW ALTER TABLE COLUMN FROM "+policy.identifier(parts[0])+
-                " WHERE TableName = '"+parts[1]+"' ORDER BY CreateTime DESC LIMIT 20",false);
+        return tracker.jobs(target);
     }
 
     private String hash(String text) {
@@ -119,8 +146,7 @@ public class TableController {
             require(!source.isBlank(),"复制来源不可用");
         }
         var refs = dependencies(target);
-        boolean sensitive = sql.startsWith("DROP") || "ALTER".equals(change.action()) &&
-                change.clause().strip().matches("(?is)^(DROP|RENAME|MODIFY\\s+COLUMN)\\s+.*");
+        boolean sensitive = change.sensitive();
         String token = id + "." + hash(secret+"|"+id+"|"+actor+"|"+sql+"|"+before+"|"+source+"|"+refs);
         return new Plan(sql,token,refs,sensitive && !refs.isEmpty(),before);
     }
@@ -140,15 +166,23 @@ public class TableController {
         require(plan.token().equals(change.token()),"变更内容或依赖已变化，请重新预览");
         require(db.queryForObject("SELECT COUNT(*) FROM table_change WHERE change_id=?",Integer.class,id)==0,
                 "该变更已经提交，请查看记录");
-        db.update("INSERT INTO table_change(change_id,target_name,actor,ddl_sql,before_ddl,state) VALUES(?,?,?,?,?,'SUBMITTING')",
-                id,change.target(),actor,plan.sql(),plan.before());
+        require(db.queryForObject("""
+                SELECT COUNT(*) FROM table_change WHERE target_name=? AND state IN ('SUBMITTING','RUNNING')
+                """,Integer.class,change.target())==0,"该表有变更执行中，请查看变更记录");
+        Long previous = change.changesColumns() ? tracker.beforeSubmit(change.target()) : null;
+        db.update("""
+                INSERT INTO table_change(change_id,target_name,actor,ddl_sql,before_ddl,state,previous_job)
+                VALUES(?,?,?,?,?,'SUBMITTING',?)
+                """,id,change.target(),actor,plan.sql(),plan.before(),previous);
         try {
             doris.write(plan.sql());
         } catch (RuntimeException ex) {
-            db.update("UPDATE table_change SET state='CHECK_REQUIRED',detail=? WHERE change_id=?",ex.getMessage(),id);
+            String state = ex instanceof JdbcDorisGateway.RemoteError remote && !remote.uncertain()
+                    ? "FAILED" : "CHECK_REQUIRED";
+            db.update("UPDATE table_change SET state=?,detail=? WHERE change_id=?",state,ex.getMessage(),id);
             throw ex;
         }
-        db.update("UPDATE table_change SET state='SUBMITTED' WHERE change_id=?",id);
+        db.update("UPDATE table_change SET state=? WHERE change_id=?",previous==null?"SUCCEEDED":"RUNNING",id);
         return Map.of("id",id);
     }
 }

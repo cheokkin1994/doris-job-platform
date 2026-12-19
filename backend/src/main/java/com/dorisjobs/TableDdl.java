@@ -8,7 +8,22 @@ import static com.dorisjobs.SqlPolicy.require;
 
 /** Keep the target outside the editable clause. Each request produces a single statement. */
 final class TableDdl {
-    record Change(String target, String action, String clause, String snapshot, String token) {}
+    record Change(String target, String action, String clause, String snapshot, String token, List<String> clauses) {
+        Change(String target, String action, String clause, String snapshot, String token) {
+            this(target, action, clause, snapshot, token, List.of());
+        }
+
+        boolean changesColumns() {
+            return "COLUMNS".equals(action) || ("ALTER".equals(action) && clause != null &&
+                    clause.strip().matches("(?is)^(ADD|DROP|MODIFY)\\s+COLUMN\\s+.*"));
+        }
+
+        boolean sensitive() {
+            if ("COLUMNS".equals(action)) return clauses.stream().anyMatch(c -> !c.startsWith("ADD "));
+            return "DROP".equals(action) || "ALTER".equals(action) &&
+                    clause.strip().matches("(?is)^(DROP|RENAME|MODIFY\\s+COLUMN)\\s+.*");
+        }
+    }
     private static final String ID = "(?:[A-Za-z_][A-Za-z0-9_]*|`[A-Za-z_][A-Za-z0-9_]*`)";
     private static final String TEXT = "'[^'\\\\;\\r\\n]{0,512}'";
     private static final String TYPE = "(?:BOOLEAN|TINYINT|SMALLINT|INT|BIGINT|LARGEINT|DATE|DATETIME|FLOAT|DOUBLE|STRING|VARCHAR\\(\\d{1,5}\\)|DECIMAL\\(\\d{1,2}, *\\d{1,2}\\))";
@@ -21,6 +36,8 @@ final class TableDdl {
             "|DROP +COLUMN +"+ID+"|RENAME +COLUMN +"+ID+" +"+ID+
             "|DROP +PARTITION +"+ID+"|ADD +PARTITION +"+ID+" +VALUES +\\[\\(("+DAY+")\\), *\\(("+DAY+")\\)\\)"+
             "|SET *\\( *"+PROPERTY+" *\\)|MODIFY +COMMENT +"+TEXT+")");
+    private static final Pattern COLUMN_CHANGE = Pattern.compile(
+            "(?:ADD COLUMN "+COLUMN+"(?: AFTER "+ID+")?|MODIFY COLUMN "+COLUMN+"|DROP COLUMN "+ID+")");
     private static final String IDS = "\\( *"+ID+"(?: *, *"+ID+")* *\\)";
     private static final Pattern CREATE = Pattern.compile("(?i)\\( *"+COLUMN+"(?: *, *"+COLUMN+"){0,99} *\\)"+
             " +(?:DUPLICATE|UNIQUE|AGGREGATE) +KEY *"+IDS+"(?: +COMMENT +"+TEXT+")?"+
@@ -39,6 +56,22 @@ final class TableDdl {
             }
             case "COPY" -> "CREATE TABLE "+table+" LIKE "+policy.table(clause);
             case "DROP" -> "DROP TABLE "+table;
+            case "COLUMNS" -> {
+                var edits = change.clauses();
+                require(edits != null && !edits.isEmpty() && edits.size() <= 100, "请选择 1 至 100 项字段变更");
+                var names = new HashSet<String>();
+                for (String edit : edits) {
+                    require(edit != null && edit.length() <= 2048 && COLUMN_CHANGE.matcher(edit).matches(),
+                            "字段变更格式无效，请检查名称、类型、默认值与注释");
+                    String name = edit.split(" ",4)[2].replace("`","").toLowerCase(Locale.ROOT);
+                    require(names.add(name),"同一字段只能修改一次");
+                }
+                // Doris temporarily renames columns during type changes. Resolve AFTER references first.
+                var ordered = edits.stream().sorted(Comparator.comparing(e -> !e.startsWith("ADD "))).toList();
+                String sql = "ALTER TABLE "+table+" "+String.join(",\n",ordered);
+                require(sql.length() < 16000,"变更过长，请分批提交");
+                yield sql;
+            }
             case "ALTER" -> {
                 var match = ALTER.matcher(clause);
                 require(match.matches(),"仅支持单项列变更、表注释、范围分区或允许的表属性，不能包含分号");

@@ -1,6 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { columnDefinition, editableColumn, fieldChanges, quote } from './tableColumns'
+import TableSample from './TableSample.vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
+import { platformTime } from '../time'
 
 const props = defineProps({ demo: Boolean, selecting: Boolean })
 defineEmits(['job', 'back'])
@@ -40,26 +43,96 @@ function revise() {
   preview.value = null
   confirmation.value = ''
 }
-const labels = {
-  target_name: '表名',
-  actor: '操作人',
-  ddl_sql: '变更 SQL',
-  state: '提交状态',
-  detail: '说明',
-  created_at: '时间',
-  PartitionName: '分区',
-  Range: '范围',
-  Buckets: '分桶数',
-  DataSize: '数据量',
-  RowCount: '行数',
-  JobId: '任务 ID',
-  State: '执行状态',
-  Msg: '信息',
-  Progress: '进度',
-  CreateTime: '提交时间',
-  FinishTime: '结束时间',
+const statusText = {
+  SUBMITTED: '已提交（旧记录）',
+  SUBMITTING: '提交中',
+  RUNNING: '执行中',
+  SUCCEEDED: '成功',
+  FAILED: '失败',
+  CHECK_REQUIRED: '需核对',
 }
-const statusText = { SUBMITTED: '已提交', SUBMITTING: '提交中', CHECK_REQUIRED: '需核对' }
+const models = { DUP: 'Duplicate', UNI: 'Unique', AGG: 'Aggregate' }
+const size = (bytes) =>
+  bytes === ''
+    ? '—'
+    : Number(bytes) < 1024
+    ? bytes + ' B'
+    : Number(bytes) < 1048576
+    ? (bytes / 1024).toFixed(1) + ' KB'
+    : (bytes / 1048576).toFixed(1) + ' MB'
+const active = (history) => history?.some((r) => ['SUBMITTING', 'RUNNING'].includes(r.state))
+const pending = computed(() => active(detail.value?.history))
+const ddlDialog = ref(null)
+const currentTable = computed(() => catalog.value.tables.find((row) => row.name === target.value))
+const changes = computed(() => (draft.value?.kind === '编辑表结构' ? fieldChanges(draft.value.fields) : []))
+const changeKinds = computed(() => new Map(changes.value.map((c) => [c.field, c.kind])))
+const dragIndex = ref(null)
+function moveField(to) {
+  if (dragIndex.value === null) return
+  const fields = draft.value.fields
+  fields.splice(to, 0, fields.splice(dragIndex.value, 1)[0])
+  dragIndex.value = null
+}
+function duplicate(f) {
+  const { original, deleted, ...copy } = f
+  return { ...copy, name: f.name + '_copy' }
+}
+function insertField(i, copy) {
+  const fields = draft.value.fields
+  const field = copy ? duplicate(fields[i]) : column()
+  if (draft.value.kind === '编辑表结构') {
+    field.inserted = i < fields.length - 1
+    field.agg = /AGGREGATE KEY/i.test(detail.value.ddl) ? field.agg || 'SUM' : ''
+  }
+  fields.splice(i + 1, 0, field)
+}
+function undo(f, i) {
+  if (f.original) draft.value.fields[i] = { ...f.original, original: f.original }
+  else draft.value.fields.splice(i, 1)
+}
+function showMore(event) {
+  const action = event.target.value
+  event.target.value = ''
+  if (action === '建表 DDL') ddlDialog.value.showModal()
+  else if (action === '重载结构') run(() => open(target.value))
+  else if (action) edit(action)
+}
+let pollTimer,
+  disposed = false
+onUnmounted(() => {
+  disposed = true
+  clearInterval(pollTimer)
+})
+async function poll() {
+  if (busy.value || draft.value || (!pending.value && !(historyDialog.value?.open && active(recent.value))))
+    return
+  const last = detail.value
+  busy.value = true
+  try {
+    if (historyDialog.value?.open) recent.value = await request('/history?target=')
+    if (!active(last?.history)) return
+    const name = target.value
+    const history = await request(url('history', name))
+    if (disposed || last !== detail.value) return
+    if (active(history)) last.history = history
+    else {
+      const data = await request(url('detail', name))
+      if (last !== detail.value || disposed) return
+      detail.value = data
+      const ids = new Set(last.history.filter((r) => active([r])).map((r) => r.change_id))
+      const entry = history.find((r) => ids.has(r.change_id))
+      notice.value = entry
+        ? '字段变更 · ' + statusText[entry.state] + ' ' + (entry.detail || '')
+        : '已刷新表结构'
+      await load()
+    }
+    error.value = ''
+  } catch (e) {
+    error.value = '刷新变更状态失败 · ' + e.message
+  } finally {
+    busy.value = false
+  }
+}
 const tableProperties = computed(() => {
   const text = detail.value?.ddl.split(/PROPERTIES\s*\(/i).at(-1) || ''
   return Array.from(text.matchAll(/"([^"]+)"\s*=\s*"([^"]*)"/g), ([, key, value]) => ({ key, value }))
@@ -69,12 +142,14 @@ function editProperty(row) {
   draft.value.property = row.key
   draft.value.value = row.value
 }
-const displayKeys = computed(() => {
-  if (!extra.value.length) return []
-  if (tab.value === '分区管理') return ['PartitionName', 'Range', 'Buckets', 'DataSize', 'RowCount']
-  if (tab.value === '变更进度') return ['JobId', 'State', 'Progress', 'CreateTime', 'FinishTime', 'Msg']
-  return Object.keys(extra.value[0])
-})
+const displayKeys = ['PartitionName', 'Range', 'Buckets', 'DataSize', 'RowCount']
+const labels = {
+  PartitionName: '分区',
+  Range: '范围',
+  Buckets: '分桶数',
+  DataSize: '数据量',
+  RowCount: '行数',
+}
 const column = () => ({ name: '', type: 'BIGINT', nullable: true, comment: '', defaultValue: '', agg: 'SUM' })
 const types = [
   'DATE',
@@ -87,6 +162,18 @@ const types = [
   'BOOLEAN',
   'DOUBLE',
 ]
+const propertyLabels = {
+  replication_num: '副本数',
+  'dynamic_partition.enable': '启用动态分区',
+  'dynamic_partition.start': '起始偏移',
+  'dynamic_partition.end': '结束偏移',
+  'dynamic_partition.time_unit': '分区时间单位',
+  'dynamic_partition.prefix': '分区名前缀',
+  'dynamic_partition.buckets': '分区分桶数',
+  compression: '压缩方式',
+  replication_allocation: '副本分配',
+  enable_unique_key_merge_on_write: '写时合并',
+}
 const properties = [
   'replication_num',
   'dynamic_partition.enable',
@@ -112,7 +199,10 @@ async function load() {
   catalog.value = await request('')
 }
 onMounted(() => {
-  if (!props.demo) run(load)
+  if (!props.demo) {
+    run(load)
+    pollTimer = setInterval(poll, 3000)
+  }
 })
 function url(path, name = target.value) {
   return '/' + path + '?target=' + encodeURIComponent(name)
@@ -124,20 +214,12 @@ async function open(name) {
   tab.value = '字段结构'
 }
 async function selectTab(name) {
-  const path = { 分区管理: 'partitions', 变更记录: 'history', 变更进度: 'progress' }[name]
-  if (name === '数据预览') {
-    const preview = await api('/datasets/preview', {
-      method: 'POST',
-      body: {
-        source: target.value,
-        partition: { mode: 'ALL' },
-        previewFields: detail.value.columns.slice(0, 20).map((f) => f.name),
-      },
-    })
-    extra.value = preview.rows.map((row) =>
-      Object.fromEntries(preview.selected.map((key, i) => [key, row[i]]))
-    )
-  } else extra.value = path ? await request(url(path)) : []
+  if (name === '分区管理') extra.value = await request(url('partitions'))
+  if (name === '变更记录') {
+    const history = await request(url('history'))
+    if (pending.value && !active(history)) detail.value = await request(url('detail'))
+    else detail.value.history = history
+  }
   tab.value = name
 }
 function edit(kind, field = {}) {
@@ -156,7 +238,9 @@ function edit(kind, field = {}) {
     comment: '',
     raw: '',
     fields:
-      kind === '建表'
+      kind === '编辑表结构'
+        ? detail.value.columns.map(editableColumn)
+        : kind === '建表'
         ? [
             { ...column(), name: 'dt', type: 'DATE', nullable: false },
             { ...column(), name: 'amount' },
@@ -181,18 +265,9 @@ function edit(kind, field = {}) {
   }
   editor.value.showModal()
 }
-const quote = (name) => '`' + name.trim() + '`'
 function definition(f, index) {
-  return [
-    quote(f.name),
-    f.type.trim(),
-    draft.value.model === 'AGGREGATE' && index >= draft.value.keys ? f.agg || 'SUM' : '',
-    f.nullable ? 'NULL' : 'NOT NULL',
-    f.defaultValue ? "DEFAULT '" + f.defaultValue + "'" : '',
-    f.comment ? "COMMENT '" + f.comment + "'" : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  const d = draft.value
+  return columnDefinition(f, d.model === 'AGGREGATE' && index >= d.keys ? f.agg || 'SUM' : '')
 }
 const change = computed(() => {
   const d = draft.value
@@ -247,17 +322,12 @@ const change = computed(() => {
     case '删除表':
       data.action = 'DROP'
       break
-    case '新增字段':
-      data.clause = 'ADD COLUMN ' + definition(d.fields[0])
-      break
-    case '修改字段':
-      data.clause = 'MODIFY COLUMN ' + definition(d.fields[0])
+    case '编辑表结构':
+      data.action = 'COLUMNS'
+      data.clauses = changes.value.map((c) => c.clause)
       break
     case '重命名字段':
       data.clause = 'RENAME COLUMN ' + quote(d.previous) + ' ' + quote(d.name)
-      break
-    case '删除字段':
-      data.clause = 'DROP COLUMN ' + quote(d.previous)
       break
     case '新增分区':
       data.clause = 'ADD PARTITION ' + quote(d.name) + " VALUES [('" + d.start + "'), ('" + d.end + "'))"
@@ -274,7 +344,10 @@ const change = computed(() => {
   return data
 })
 const destructive = computed(
-  () => /删除/.test(draft.value?.kind) || /^DROP\s/i.test(change.value?.clause.trim())
+  () =>
+    changes.value.some((c) => c.kind === '删除') ||
+    /删除/.test(draft.value?.kind) ||
+    /^DROP\s/i.test(change.value?.clause.trim())
 )
 function useSql() {
   draft.value.raw = change.value.clause
@@ -293,6 +366,12 @@ async function check() {
     if (new Set(d.fields.map((f) => f.name.trim().toLowerCase())).size !== d.fields.length)
       throw Error('字段名重复')
   }
+  if (draft.value.kind === '编辑表结构') {
+    if (!changes.value.length) throw Error('请先修改字段')
+    const names = draft.value.fields.filter((f) => !f.deleted).map((f) => f.name.trim().toLowerCase())
+    if (!names.length || names.includes('')) throw Error('请保留至少一个字段并填写字段名')
+    if (new Set(names).size !== names.length) throw Error('字段名重复')
+  }
   preview.value = await request('/preview', change.value)
 }
 async function execute() {
@@ -304,11 +383,14 @@ async function execute() {
     throw e
   }
   editor.value.close()
-  notice.value = '已提交至 Doris。字段异步任务请在「变更进度」核对执行结果。'
+  notice.value = '已提交至 Doris'
   detail.value = null
   await load()
   if (data.action !== 'DROP') await open(data.target)
-  if (data.action === 'ALTER' && /COLUMN/i.test(data.clause)) await selectTab('变更进度')
+  if (data.action !== 'DROP' && (data.action === 'COLUMNS' || /COLUMN/i.test(data.clause))) {
+    tab.value = '变更记录'
+    notice.value = pending.value ? '已提交，执行结果将自动更新。' : '请查看本次变更结果'
+  }
 }
 function close() {
   draft.value = null
@@ -330,8 +412,15 @@ function close() {
         <button v-if="selecting" @click="$emit('back')">返回 Job 编辑</button>
         <template v-if="detail">
           <button @click="resetList">返回列表</button>
-          <button @click="edit('复制表')">复制表</button
-          ><button class="danger" @click="edit('删除表')">删除表</button>
+          <select class="more" aria-label="更多操作" @change="showMore" :disabled="busy">
+            <option value="">更多操作</option>
+            <option>建表 DDL</option>
+            <option>复制表</option>
+            <option>重载结构</option>
+            <option :disabled="pending">自定义 DDL</option>
+            <option :disabled="pending">删除表</option>
+          </select>
+          <button :disabled="pending || busy" @click="edit('编辑表结构')">编辑表结构</button>
           <button class="primary" @click="$emit('job', target)">
             {{ selecting ? '填入当前 Job' : '以此表新建 Job' }}
           </button>
@@ -364,6 +453,11 @@ function close() {
                 <tr>
                   <th>库名 / 表名</th>
                   <th>表注释</th>
+                  <th>模型</th>
+                  <th>分区数</th>
+                  <th>估算行数</th>
+                  <th>容量</th>
+                  <th>目标 Job</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -373,6 +467,11 @@ function close() {
                     <button class="link" @click="run(() => open(row.name))">{{ row.name }}</button>
                   </td>
                   <td>{{ row.comment }}</td>
+                  <td>{{ models[row.model] || row.model || '—' }}</td>
+                  <td>{{ row.partitions || '—' }}</td>
+                  <td>{{ row.rows || '—' }}</td>
+                  <td>{{ size(row.bytes) }}</td>
+                  <td>{{ row.jobs }}</td>
                   <td>
                     <button class="link" @click="run(() => open(row.name))">管理</button>
                     <button class="link" @click="$emit('job', row.name)">
@@ -386,30 +485,24 @@ function close() {
           <p v-if="!rows.length">{{ busy ? '正在加载…' : '暂无匹配的表' }}</p>
         </template>
         <template v-else>
-          <div class="bar">
+          <p v-if="currentTable">
+            {{ models[currentTable.model] || currentTable.model }} · {{ currentTable.partitions }} 个分区 ·
+            {{ size(currentTable.bytes) }} · {{ currentTable.jobs }} 个目标 Job
+          </p>
+          <div class="bar tabs">
             <button
-              v-for="name in [
-                '字段结构',
-                '分区管理',
-                '表属性',
-                '数据预览',
-                '建表 DDL',
-                '变更进度',
-                '变更记录',
-              ]"
+              v-for="name in ['字段结构', '分区管理', '表属性', '数据预览', '变更记录']"
               :class="{ chosen: name === tab }"
               @click="run(() => selectTab(name))"
             >
               {{ name }}
             </button>
-            <button @click="edit('自定义 DDL')">自定义 DDL</button
-            ><button @click="run(() => open(target))">重载结构</button>
+            <span v-if="pending">变更执行中 · 自动刷新</span>
           </div>
           <p>
             目标 Job、数据集及直接引用指标 · {{ detail.dependencies.join('、') || '无' }}（不含 SQL 来源血缘）
           </p>
           <template v-if="tab === '字段结构'">
-            <button class="primary" @click="edit('新增字段')">＋ 新增字段</button>
             <div class="scroll">
               <table>
                 <thead>
@@ -432,9 +525,7 @@ function close() {
                     <td>{{ f.defaultValue }}</td>
                     <td>{{ f.comment }}</td>
                     <td>
-                      <button class="link" @click="edit('修改字段', f)">修改</button
-                      ><button class="link" @click="edit('重命名字段', f)">改名</button
-                      ><button class="link red" @click="edit('删除字段', f)">删除</button>
+                      <button class="link" :disabled="pending" @click="edit('重命名字段', f)">改名</button>
                     </td>
                   </tr>
                 </tbody>
@@ -442,7 +533,7 @@ function close() {
             </div>
           </template>
           <template v-else-if="tab === '表属性'"
-            ><button @click="edit('修改属性')">修改属性</button>
+            ><button :disabled="pending" @click="edit('修改属性')">修改属性</button>
             <div class="scroll">
               <table>
                 <thead>
@@ -454,10 +545,18 @@ function close() {
                 </thead>
                 <tbody>
                   <tr v-for="r in tableProperties">
-                    <td>{{ r.key }}</td>
+                    <td>
+                      {{ propertyLabels[r.key] || r.key }}
+                      <small v-if="propertyLabels[r.key]">{{ r.key }}</small>
+                    </td>
                     <td>{{ r.value }}</td>
                     <td>
-                      <button class="link" v-if="properties.includes(r.key)" @click="editProperty(r)">
+                      <button
+                        class="link"
+                        v-if="properties.includes(r.key)"
+                        :disabled="pending"
+                        @click="editProperty(r)"
+                      >
                         修改
                       </button>
                     </td>
@@ -466,28 +565,47 @@ function close() {
               </table>
             </div>
           </template>
-          <pre v-else-if="tab === '建表 DDL'">{{ detail.ddl }}</pre>
+          <TableSample
+            v-else-if="tab === '数据预览'"
+            :key="detail.snapshot"
+            :target="target"
+            :columns="detail.columns"
+          />
+          <template v-else-if="tab === '变更记录'">
+            <button @click="run(() => selectTab(tab))">刷新记录</button>
+            <article v-for="r in detail.history" :key="r.change_id" class="record">
+              <div class="bar">
+                <strong :class="r.state">{{ statusText[r.state] }}</strong> {{ r.actor }} ·
+                {{ platformTime(r.created_at) }}
+                <span v-if="r.job_id">Doris Job {{ r.job_id }} {{ r.progress }}</span>
+              </div>
+              <pre>{{ r.ddl_sql }}</pre>
+              <p class="red" v-if="r.detail">{{ r.detail }}</p>
+            </article>
+            <p v-if="!detail.history.length">暂无变更记录</p>
+          </template>
           <template v-else>
             <div class="bar">
-              <button v-if="tab === '分区管理'" @click="edit('新增分区')">新增分区</button
+              <button v-if="tab === '分区管理'" :disabled="pending" @click="edit('新增分区')">新增分区</button
               ><button @click="run(() => selectTab(tab))">刷新{{ tab }}</button>
             </div>
             <div v-if="extra.length" class="scroll">
               <table>
                 <thead>
                   <tr>
-                    <th v-for="k in displayKeys">{{ tab === '数据预览' ? k : labels[k] || k }}</th>
+                    <th v-for="k in displayKeys">{{ labels[k] }}</th>
                     <th v-if="tab === '分区管理'">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in extra">
                     <td v-for="k in displayKeys">
-                      {{ tab === '变更记录' && k === 'state' ? statusText[row[k]] : row[k] }}
+                      {{ row[k] }}
                     </td>
                     <td v-if="tab === '分区管理'">
                       <button
                         v-if="row.PartitionKey"
+                        :disabled="pending"
                         class="link red"
                         @click="edit('删除分区', { name: row.PartitionName })"
                       >
@@ -503,6 +621,13 @@ function close() {
         </template>
       </fieldset>
     </template>
+    <dialog ref="ddlDialog">
+      <div class="bar">
+        <h2>建表 DDL</h2>
+        <button @click="ddlDialog.close()">关闭</button>
+      </div>
+      <pre>{{ detail?.ddl }}</pre>
+    </dialog>
     <dialog ref="historyDialog">
       <div class="bar">
         <h2>最近 50 次变更</h2>
@@ -510,12 +635,17 @@ function close() {
       </div>
       <p v-if="!recent.length">暂无变更</p>
       <article v-for="r in recent">
-        <strong>{{ r.target_name }}</strong> · {{ r.actor }} · {{ r.created_at }} · {{ statusText[r.state] }}
+        <strong>{{ r.target_name }}</strong> · {{ r.actor }} · {{ platformTime(r.created_at) }} · {{ statusText[r.state] }}
         <pre>{{ r.ddl_sql }}</pre>
         <p v-if="r.detail">{{ r.detail }}</p>
       </article>
     </dialog>
-    <dialog ref="editor" @close="close" @cancel="busy && $event.preventDefault()">
+    <dialog
+      :class="{ wide: draft?.kind === '编辑表结构' }"
+      ref="editor"
+      @close="close"
+      @cancel="busy && $event.preventDefault()"
+    >
       <fieldset v-if="draft" :disabled="busy">
         <div class="bar">
           <h2>{{ draft.kind }}</h2>
@@ -563,11 +693,93 @@ function close() {
               >
             </div>
           </template>
-          <template v-if="['建表', '新增字段', '修改字段'].includes(draft.kind)">
+          <template v-if="draft.kind === '编辑表结构'">
+            <p>{{ target }} · 修改、插入或删除字段后统一预览。已有字段改名请在字段结构页操作。</p>
+            <datalist id="batchTypes">
+              <option v-for="t in types">{{ t }}</option>
+            </datalist>
+            <div class="scroll">
+              <table class="batch">
+                <thead>
+                  <tr>
+                    <th>变更</th>
+                    <th>字段</th>
+                    <th>类型</th>
+                    <th>允许空值</th>
+                    <th>默认值</th>
+                    <th>注释</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(f, i) in draft.fields" :class="changeKinds.get(f)">
+                    <td>{{ changeKinds.get(f) || '—' }}</td>
+                    <td>
+                      <input v-if="!f.original" v-model="f.name" aria-label="新增字段名" /><span v-else>{{
+                        f.name
+                      }}</span>
+                    </td>
+                    <td>
+                      <input
+                        list="batchTypes"
+                        v-model="f.type"
+                        :disabled="f.deleted"
+                        :aria-label="f.name + '类型'"
+                      />
+                      <select v-if="f.agg" v-model="f.agg" :disabled="f.deleted">
+                        <option v-for="a in ['SUM', 'MIN', 'MAX', 'REPLACE', 'REPLACE_IF_NOT_NULL']">
+                          {{ a }}
+                        </option>
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        type="checkbox"
+                        v-model="f.nullable"
+                        :disabled="f.deleted"
+                        :aria-label="f.name + '允许空值'"
+                      />
+                    </td>
+                    <td>
+                      <input v-model="f.defaultValue" :disabled="f.deleted" :aria-label="f.name + '默认值'" />
+                    </td>
+                    <td><input v-model="f.comment" :disabled="f.deleted" :aria-label="f.name + '注释'" /></td>
+                    <td>
+                      <button class="link" @click="insertField(i, false)" :disabled="f.deleted">插入</button
+                      ><button class="link" @click="insertField(i, true)" :disabled="f.deleted">复制</button>
+                      <button class="link red" v-if="f.original && !f.deleted" @click="f.deleted = true">
+                        删除
+                      </button>
+                      <button class="link" v-if="changeKinds.has(f)" @click="undo(f, i)">
+                        {{ f.original ? '还原' : '移除' }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="bar">
+              <button @click="insertField(draft.fields.length - 1, false)">＋ 新增字段</button
+              ><span>共 {{ changes.length }} 项变更</span>
+              <button class="primary right" :disabled="!changes.length" @click="run(check)">预览 SQL</button>
+            </div>
+          </template>
+          <template v-if="draft.kind === '建表'">
             <datalist id="columnTypes">
               <option v-for="t in types">{{ t }}</option>
             </datalist>
-            <div class="bar field" v-for="(f, i) in draft.fields">
+            <div
+              class="bar field"
+              v-for="(f, i) in draft.fields"
+              :key="i"
+              @dragover.prevent
+              @drop.prevent="moveField(i)"
+            >
+              <span draggable="true" @dragstart="dragIndex = i" @dragend="dragIndex = null" title="拖动排序"
+                >⠿ {{ i + 1 }}</span
+              >
+              <button @click="insertField(i, false)">插入</button
+              ><button @click="insertField(i, true)">复制</button>
               <label>字段名<input v-model="f.name" :disabled="draft.kind === '修改字段'" /></label
               ><label>类型<input list="columnTypes" v-model="f.type" /></label>
               <label>默认值<input v-model="f.defaultValue" /></label
@@ -594,9 +806,16 @@ function close() {
             ><label>结束日（不含）<input type="date" v-model="draft.end" /></label>
           </div>
           <div class="bar" v-if="draft.kind === '修改属性'">
-            <select v-model="draft.property">
-              <option v-for="n in properties">{{ n }}</option></select
-            ><input v-model="draft.value" placeholder="属性值" />
+            <select v-model="draft.property" @change="draft.value = ''">
+              <option v-for="n in properties" :value="n">{{ propertyLabels[n] }} · {{ n }}</option></select
+            ><select v-if="draft.property === 'dynamic_partition.enable'" v-model="draft.value">
+              <option value="true">启用</option>
+              <option value="false">关闭</option>
+            </select>
+            <select v-else-if="draft.property === 'dynamic_partition.time_unit'" v-model="draft.value">
+              <option v-for="unit in ['HOUR', 'DAY', 'WEEK', 'MONTH', 'YEAR']">{{ unit }}</option>
+            </select>
+            <input v-else v-model="draft.value" placeholder="属性值" />
           </div>
           <template v-if="draft.kind.includes('DDL')">
             <p>
@@ -617,11 +836,31 @@ function close() {
               "
             ></textarea>
           </template>
-          <pre>{{ change.target }} · {{ change.action }} {{ change.clause }}</pre>
+          <pre v-if="draft.kind !== '编辑表结构'"
+            >{{ change.target }} · {{ change.action }} {{ change.clause }}</pre
+          >
           <button v-if="draft.kind === '建表'" @click="useSql">转为 DDL 编辑</button>
-          <button class="primary" @click="run(check)">预览 SQL</button>
+          <button v-if="draft.kind !== '编辑表结构'" class="primary" @click="run(check)">预览 SQL</button>
         </template>
         <template v-else>
+          <div v-if="changes.length" class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>变更</th>
+                  <th>原定义</th>
+                  <th>新定义</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in changes" :class="c.kind">
+                  <td>{{ c.kind }}</td>
+                  <td>{{ c.before || '—' }}</td>
+                  <td>{{ c.after || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <pre>{{ preview.sql }}</pre>
           <p>目标 Job、数据集及直接引用指标 · {{ preview.dependencies.join('、') || '无' }}</p>
           <p v-if="preview.blocked" class="red">请先处理关联 Job 或数据集。</p>
@@ -729,4 +968,55 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+dialog.wide {
+  width: min(1200px, 97vw);
+  max-width: 97vw;
+}
+.batch input:not([type='checkbox']) {
+  min-width: 105px;
+  max-width: 165px;
+}
+.新增 {
+  background: #effbf3;
+}
+.删除 {
+  background: #fef2f2;
+}
+.修改 {
+  background: #fff8e8;
+}
+.新增 td:first-child,
+.SUCCEEDED {
+  color: #067647;
+}
+.删除 td:first-child,
+.FAILED,
+.CHECK_REQUIRED {
+  color: #b42318;
+}
+.修改 td:first-child {
+  color: #92400e;
+}
+.record {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 8px 0;
+}
+.more {
+  width: auto;
+}
+.tabs button {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.tabs button.chosen {
+  border-bottom-color: #2455a4;
+}
+[draggable='true'] {
+  cursor: grab;
+}
+.right { margin-left:auto }
+.tm button.link { color:#2455a4; background:transparent; border:0; padding:4px; min-height:0 }
+.tm button.link.red { color:#b42318 }
+.tm button.link:hover { text-decoration:underline }
 </style>
