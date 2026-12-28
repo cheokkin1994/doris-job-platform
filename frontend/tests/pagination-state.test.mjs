@@ -16,7 +16,7 @@ test('screen state reads bounded pages and only loads operation details on reque
     calls.push(path);const url=new URL(path,'http://test');const page=Number(url.searchParams.get('page')||1)
     let result
     if(url.pathname==='/api/session')result={mode:'demo',csrfHeader:'X-CSRF',csrfToken:'test'}
-    else if(url.pathname==='/api/tags')result=[]
+    else if(url.pathname==='/api/tags/options')result=[]
     else if(url.pathname==='/api/browse/jobs')result={total:25,items:Array.from({length:page===1?20:5},(_,i)=>({id:String((page-1)*20+i+1),name:'Job '+i,version:1,status:'RUNNING',tags:[],versions:[{id:'v'+((page-1)*20+i+1),number:1,publishedAt:'saved',definition:{schedule:{type:'EVERY',interval:1,unit:'DAY'}}}]}))}
     else if(url.pathname.startsWith('/api/browse/job/')){const id=url.pathname.split('/').at(-1);result={id,name:'Job '+id,version:1,status:'RUNNING',tags:[],versions:[{number:1,definition:{schedule:{type:'EVERY',interval:1,unit:'DAY'}}}]}}
     else if(url.pathname==='/api/browse/records')result={total:25,items:[{id:'1',job_id:'1',name:'Job 1',type:'PUBLISH',status:'SUCCEEDED',tags:'[]',created_at:'2026-11-30T00:00:00Z'}]}

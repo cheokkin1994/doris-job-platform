@@ -82,7 +82,7 @@ async function run() {
       </details>
     </fieldset>
   </form>
-  <p v-if="error" role="alert" class="error">{{ error }}</p>
+  <p v-if="error" role="alert" class="error">{{ $zh(error) }}</p>
   <template v-if="result">
     <p v-if="result.first">实际日期 {{ result.first }} {{ result.last ? '至 ' + result.last : '' }}</p>
     <div v-if="result.rows.length" class="sample">

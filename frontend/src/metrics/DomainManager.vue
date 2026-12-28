@@ -1,11 +1,13 @@
 <script setup>
+import { usePage } from '../usePage'
+import PageControls from '../components/PageControls.vue'
 import { codeError, codeHint } from './codeFormat'
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 
 const props = defineProps({ samples: Array, count: Function })
 const emit = defineEmits(['update'])
-const records = ref([])
+
 const search = ref('')
 const state = ref('')
 const draft = ref(null)
@@ -20,9 +22,11 @@ const fields = [
   ['dept', '主责部门', 128],
   ['owner', '负责人', 128],
 ]
+const { items: records, page, total, loading, load } = usePage('/metric-domains/page',
+  () => ({ search: search.value, enabled: state.value }), error, () => !props.samples)
 const rows = computed(() => props.samples || records.value)
 const filtered = computed(() =>
-  rows.value.filter(
+  !props.samples ? records.value : rows.value.filter(
     (t) =>
       (state.value === '' || t.enabled === state.value) &&
       [t.name, t.code, t.dept, t.owner].some((x) =>
@@ -31,19 +35,8 @@ const filtered = computed(() =>
   )
 )
 
-async function load() {
-  if (props.samples) return
-  busy.value = true
-  error.value = ''
-  try {
-    records.value = await api('/metric-domains')
-  } catch (e) {
-    error.value = e.message
-  } finally {
-    busy.value = false
-  }
-}
-onMounted(load)
+onMounted(() => load())
+
 
 function open(t) {
   error.value = message.value = ''
@@ -81,15 +74,13 @@ async function save() {
         : [...props.samples, t]
       emit('update', updated, original.value, t.code)
     } else {
-      const saved = await api('/metric-domains' + (t.id ? '/' + t.id : ''), {
+      await api('/metric-domains' + (t.id ? '/' + t.id : ''), {
         method: t.id ? 'PUT' : 'POST',
         body: t,
       })
-      const index = records.value.findIndex((r) => r.id === saved.id)
-      if (index < 0) records.value.push(saved)
-      else records.value[index] = saved
     }
     search.value = state.value = ''
+    await load(1)
     draft.value = null
     message.value = '主题域已保存'
   } catch (e) {
@@ -107,7 +98,7 @@ async function save() {
         <p>按统计内容组织指标，统一名称与责任归属。</p>
       </div>
       <div class="actions" v-if="!draft">
-        <button v-if="!samples" @click="load" :disabled="busy">刷新</button>
+        <button v-if="!samples" @click="load()" :disabled="busy">刷新</button>
         <button class="primary" @click="open()" :disabled="busy">＋ 新增主题域</button>
       </div>
       <button
@@ -121,13 +112,13 @@ async function save() {
         ‹ 返回主题域管理
       </button>
     </div>
-    <p v-if="error" role="alert" class="alert error">{{ error }}</p>
-    <p v-if="message" role="status" class="alert">{{ message }}</p>
+    <p v-if="error" role="alert" class="alert error">{{ $zh(error) }}</p>
+    <p v-if="message" role="status" class="alert">{{ $zh(message) }}</p>
     <form v-if="draft" class="panel pad" @submit.prevent="save" novalidate>
-      <p id="domain-code-hint" class="hint">主题域编码须唯一，例如 RES。{{ codeHint }}</p>
+      <p id="domain-code-hint" class="hint">主题域编码须唯一，例如 RES。{{ $zh(codeHint) }}</p>
       <div class="fields code-fields">
         <label v-for="[key, label, max] in fields" :key="key">
-          <span><b aria-hidden="true">*</b> {{ label }}</span>
+          <span><b aria-hidden="true">*</b> {{ $zh(label) }}</span>
           <input
              :aria-label="label"
             :aria-describedby="key === 'code' ? 'domain-code-hint' : undefined"
@@ -139,7 +130,7 @@ async function save() {
             :aria-invalid="!!errors[key]"
             @input="delete errors[key]"
           />
-          <small v-if="errors[key]" role="alert">{{ errors[key] }}</small>
+          <small v-if="errors[key]" role="alert">{{ $zh(errors[key]) }}</small>
         </label>
         <label
           >状态<select v-model="draft.enabled" :disabled="busy">
@@ -169,7 +160,7 @@ async function save() {
           <option :value="true">启用</option>
           <option :value="false">停用</option>
         </select>
-        <span class="hint">共 {{ filtered.length }} 个主题域</span>
+        <span class="hint">共 {{ samples ? filtered.length : total }} 个主题域</span>
       </div>
       <div class="scroll">
         <table>
@@ -202,8 +193,9 @@ async function save() {
       </div>
       <p v-if="busy" class="empty">正在加载…</p>
       <p v-else-if="!filtered.length && !error" class="empty">
-        {{ rows.length ? '没有符合条件的主题域' : '暂无主题域，请先新增' }}
+        {{ rows.length || search || state !== '' ? '没有符合条件的主题域' : '暂无主题域，请先新增' }}
       </p>
+      <PageControls v-if="total > 20" :page="page" :total="total" :busy="loading || busy" @change="load" />
     </div>
   </section>
 </template>

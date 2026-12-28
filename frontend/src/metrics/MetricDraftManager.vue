@@ -1,4 +1,6 @@
 <script setup>
+import { usePage } from '../usePage'
+import PageControls from '../components/PageControls.vue'
 import { fieldLabel } from './fieldLabel.js'
 import { partitionModes as partitions } from './dates.js'
 import { codeError, codeHint } from './codeFormat'
@@ -24,8 +26,7 @@ const tagNames = (row) =>
     .filter((t) => row.tagIds.includes(t.id))
     .map((t) => t.name)
     .join('、')
-const rows = ref([]),
-  domains = ref([]),
+const domains = ref([]),
   sets = ref([]),
   draft = ref(null),
   source = ref(null)
@@ -47,27 +48,15 @@ const required = {
   definition: '业务定义',
 }
 const domainName = (id) => domains.value.find((d) => d.id === id)?.name
-const datasetName = (id) => sets.value.find((d) => d.id === id)?.name
-const filtered = computed(() =>
-  rows.value.filter(
-    (r) =>
-      (!filterDomain.value || r.domainId === filterDomain.value) &&
-      [
-        r.name,
-        r.code,
-        r.config.definition,
-        r.config.department,
-        r.config.owner,
-        r.config.techOwner,
-        domainName(r.domainId),
-        datasetName(r.datasetId),
-        tagNames(r),
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.value.trim().toLowerCase())
-  )
-)
+const { items: rows, page, total, loading, load: loadPage } = usePage('/metrics/page',
+  () => ({ live: props.directory, domain: filterDomain.value, search: search.value }), error)
+const dsSearch = ref('')
+const { items: choices, page: dsPage, total: dsTotal, load: loadChoices } = usePage('/datasets/page',
+  () => ({ search: dsSearch.value }), error)
+const datasetOptions = computed(() => {
+  const selected = sets.value.find(d => d.id === draft.value?.datasetId)
+  return selected && !choices.value.some(d => d.id === selected.id) ? [selected, ...choices.value] : choices.value
+})
 const config = computed(() => draft.value.config)
 const calc = computed(() => config.value.calculation)
 const fields = computed(
@@ -108,14 +97,23 @@ async function run(fn) {
     busy.value = false
   }
 }
-async function load() {
-  const paths = ['/metrics/catalog', '/metric-domains', '/datasets', '/tags']
-  if (!props.directory) paths.push('/metrics')
-  const data = await Promise.all(paths.map((path) => api(path)))
-  ;[catalog.value, domains.value, sets.value, tags.value] = data
-  rows.value = props.directory ? catalog.value : data[4]
+async function lookups() {
+  ;[domains.value, tags.value] = await Promise.all([api('/metric-domains'), api('/tags/options')])
 }
-onMounted(() => run(() => props.trialId ? startTrial({ id: props.trialId }) : load()))
+async function load(next) {
+  await Promise.all([lookups(), loadPage(next)])
+}
+async function datasetsFor(ids) {
+  const unique = [...new Set(ids.filter(Boolean))]
+  sets.value = (await Promise.all(unique.map(selected =>
+    api('/datasets/page?' + new URLSearchParams({ page: 1, selected }))))).flatMap(r => r.items)
+}
+async function dependencies(ids) {
+  catalog.value = ids.length ? await api('/metrics/catalog/dependencies', {
+    method: 'POST', body: { ids, codes: [] }
+  }) : []
+}
+onMounted(() => run(() => props.trialId ? Promise.all([loadPage(1), startTrial({ id: props.trialId })]) : load()))
 function changeDomain() {
   const d = domains.value.find((t) => t.id === draft.value.domainId)
   config.value.department = d.dept
@@ -137,6 +135,7 @@ function partitionFor(ds) {
 }
 async function selectDataset(id) {
   if (id === draft.value.datasetId) return
+  sets.value = datasetOptions.value.filter(d => d.id === id)
   const ds = id ? await api('/datasets/' + id) : null
   source.value = ds
   draft.value.datasetId = id
@@ -159,16 +158,33 @@ function closeReview() {
   review.value = null
   error.value = ''
 }
+const inspecting = ref(false)
 async function inspect(row, action) {
+  inspecting.value = action === 'detail' || action === 'versions'
+  try {
+    await loadReview(row, action)
+  } finally {
+    inspecting.value = false
+  }
+}
+async function loadReview(row, action) {
   const path = '/metrics/' + row.id
-  const versions = ['versions', 'publish'].includes(action) ? await api(path + '/versions') : []
-  const events = action === 'versions' ? await api(path + '/events') : []
+  if (action === 'detail') row = await api('/metrics/catalog/' + row.id)
+  const version = row.publishedVersion
+  const versions = []
+  if (version && ['versions', 'publish'].includes(action)) {
+    versions.push(await api(path + '/versions/' + version))
+    if (action === 'versions' && version > 1) versions.push(await api(path + '/versions/' + (version - 1)))
+  }
+  await datasetsFor([row.datasetId, ...versions.map(v => v.snapshot.datasetId)])
+  await dependencies([...new Set([...Object.keys(versions[0]?.context?.upstream || {}),
+    ...Object.values(row.config?.bindings || {})])])
   const impact = ['publish', 'disable'].includes(action)
     ? await api(path + '/impact?disable=' + (action === 'disable'))
     : null
   if (action === 'publish' && impact.candidate.revision !== row.revision)
     throw Error('草稿已更新，请重新打开并验算')
-  review.value = { row, action, versions, events, impact }
+  review.value = { row, action, versions, impact }
   await nextTick()
   if (impact) reviewPanel.value.showModal()
 }
@@ -200,10 +216,10 @@ async function createDerived() {
   config.value.dimensions = null
 }
 async function open(row, copy = false, snapshot = null) {
-  await load()
+  await lookups()
   const data = row
     ? props.directory
-      ? JSON.parse(JSON.stringify(row))
+      ? await api('/metrics/catalog/' + row.id)
       : await api('/metrics/' + row.id)
     : {
         name: '',
@@ -234,6 +250,7 @@ async function open(row, copy = false, snapshot = null) {
       tags.value.some((t) => t.id === id && t.enabled && t.scope !== 'JOB')
     )
   }
+  await dependencies(Object.values(data.config.bindings || {}))
   if (data.config.bindings) {
     const missing = []
     data.config.calculation.expression = data.config.calculation.expression.replace(
@@ -252,6 +269,9 @@ async function open(row, copy = false, snapshot = null) {
       ])
     )
   }
+  dsSearch.value = ''
+  await datasetsFor([data.datasetId])
+  if (!props.directory && data.config.calculation.mode !== 'DERIVED') await loadChoices(1)
   if (data.datasetId && !sets.value.some(d => d.id === data.datasetId)) {
     data.datasetId = ''
     data.datasetRevision = null
@@ -333,7 +353,7 @@ async function save(next = 'list') {
   })
   back()
   search.value = filterDomain.value = ''
-  await load()
+  await load(1)
   if (next === 'trial') await startTrial(saved)
   if (next === 'publish') await inspect(saved, 'publish')
   notice.value = saved.name + ' 草稿已保存 · 修订 ' + saved.revision
@@ -402,8 +422,8 @@ async function removeMetric() {
       </button>
     </div>
     <div ref="errorBox">
-      <p role="alert" v-if="error && !review?.impact" class="alert error">{{ error }}</p>
-      <p role="status" v-if="notice" class="alert">{{ notice }}</p>
+      <p role="alert" v-if="error && !review?.impact" class="alert error">{{ $zh(error) }}</p>
+      <p role="status" v-if="notice" class="alert">{{ $zh(notice) }}</p>
     </div>
     <fieldset :disabled="busy">
       <dialog ref="removalDialog" class="metric-modal" aria-labelledby="removal-title"
@@ -414,7 +434,7 @@ async function removeMetric() {
           <p v-if="removal.enabled">丢弃未发布的修改，恢复至当前发布版本 V{{ removal.publishedVersion }}。</p>
           <p v-else-if="removal.publishedVersion">将删除此已停用指标及未发布的修改，释放名称和编码。历史发布版本和操作记录会保留。</p>
           <p v-else>此指标尚未发布，删除草稿后无法恢复。</p>
-          <p v-if="removalError" role="alert" class="alert error">{{ removalError }}</p>
+          <p v-if="removalError" role="alert" class="alert error">{{ $zh(removalError) }}</p>
           <div class="actions">
             <button autofocus @click="removalDialog.close()">取消</button>
             <button class="primary" @click="run(removeMetric)">{{ removal.enabled ? '确认丢弃' : '确认删除' }}</button>
@@ -434,10 +454,10 @@ async function removeMetric() {
         </div>
       </dialog>
       <component v-if="review" :is="review.impact ? 'dialog' : 'div'" ref="reviewPanel"
-        :class="{ 'metric-modal': review.impact }"
+        :class="{ 'metric-modal': review.impact, 'publish-modal': review.action === 'publish' }"
         :aria-label="review.action==='disable' ? '停用确认' : review.action==='publish' ? '发布确认' : undefined"
         @cancel.prevent="closeReview">
-        <p v-if="error && review.impact" role="alert" class="alert error">{{ error }}</p>
+        <p v-if="error && review.impact" role="alert" class="alert error">{{ $zh(error) }}</p>
         <MetricVersions
         v-bind="review"
         :sets="sets"
@@ -450,7 +470,8 @@ async function removeMetric() {
         @trial="(r) => run(() => startTrial(r))"
       />
       </component>
-      <div v-if="!draft && (!review || review.impact)" class="panel gridcard">
+      <p v-if="inspecting" class="hint">正在读取…</p>
+      <div v-if="!inspecting && !draft && (!review || review.impact)" class="panel gridcard">
         <div class="tools">
           <input
             type="search"
@@ -461,7 +482,7 @@ async function removeMetric() {
           /><select aria-label="筛选主题域" v-model="filterDomain">
             <option value="">全部主题域</option>
             <option v-for="d in domains" :value="d.id">{{ d.name }}</option></select
-          ><span class="hint">共 {{ filtered.length }} 个指标</span>
+          ><span class="hint">共 {{ total }} 个指标</span>
         </div>
         <div class="scroll">
           <table>
@@ -477,16 +498,16 @@ async function removeMetric() {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in filtered" :key="r.id">
+              <tr v-for="r in rows" :key="r.id">
                 <td>
                   <strong>{{ r.name }}</strong
                   ><code>{{ r.code }}</code>
                   <small class="hint">{{ tagNames(r) }}</small>
                 </td>
                 <td>{{ domainName(r.domainId) }}</td>
-                <td>{{ r.datasetId ? datasetName(r.datasetId) || '数据集已删除' : '指标引用' }}</td>
-                <td>{{ modes[r.config.calculation.mode] }}</td>
-                <td>{{ r.config.owner }}</td>
+                <td>{{ r.datasetId ? r.datasetName || '数据集已删除' : '指标引用' }}</td>
+                <td>{{ $zh(modes[r.mode]) }}</td>
+                <td>{{ r.owner }}</td>
                 <td>
                   <span v-if="r.publishedVersion" class="pill"
                     >{{ r.enabled ? '已发布' : '已停用' }} V{{ r.publishedVersion }}</span
@@ -531,11 +552,12 @@ async function removeMetric() {
             </tbody>
           </table>
         </div>
-        <p class="empty" v-if="!filtered.length">
+        <PageControls v-if="total > 20" :page="page" :total="total" :busy="loading || busy" @change="loadPage" />
+        <p class="empty" v-if="!rows.length">
           {{
             busy
               ? '正在读取…'
-              : rows.length
+              : search || filterDomain
               ? '没有匹配的指标'
               : directory
               ? '暂无已发布指标'
@@ -559,7 +581,7 @@ async function removeMetric() {
         <div class="panel pad">
           <h2>基本信息</h2>
           <p id="metric-code-hint" class="hint">
-            指标编码全局唯一。{{ codeHint }}建议使用主题域前缀，可省略。
+            指标编码全局唯一。{{ $zh(codeHint) }}建议使用主题域前缀，可省略。
           </p>
           <div class="fields spaced code-fields draft-fields">
             <label
@@ -582,8 +604,7 @@ async function removeMetric() {
             <label>小数位数<input type="number" min="0" max="10" v-model.number="config.digits" /></label>
             <MetricTags v-model="draft.tagIds" :tags="tags" />
             <label v-for="key in ['department', 'owner', 'techOwner']"
-              >* {{ required[key]
-              }}<input :aria-label="required[key]" maxlength="128" v-model.trim="config[key]"
+              >* {{ $zh(required[key]) }}<input :aria-label="$zh(required[key])" maxlength="128" v-model.trim="config[key]"
             /></label>
           </div>
           <label class="spaced"
@@ -598,7 +619,6 @@ async function removeMetric() {
         <DerivedFormula
           v-if="calc.mode === 'DERIVED'"
           class="spaced"
-          :catalog="catalog"
           :id="draft.id"
           v-model="calc.expression"
           v-model:dimensions="config.dimensions"
@@ -606,6 +626,7 @@ async function removeMetric() {
         <div v-else class="panel pad spaced">
           <h2>计算口径</h2>
           <div class="fields spaced">
+            <label>搜索数据集<input type="search" v-model="dsSearch" placeholder="名称、编码、来源或负责人" /></label>
             <label
               >* 数据集<select
                 aria-label="数据集"
@@ -613,13 +634,13 @@ async function removeMetric() {
                 @change="run(() => selectDataset($event.target.value))"
               >
                 <option value="">请选择数据集</option>
-                <option v-for="ds in sets" :value="ds.id">{{ ds.name }} · {{ ds.source }}</option>
+                <option v-for="ds in datasetOptions" :value="ds.id">{{ ds.name }} · {{ ds.source }}</option>
               </select></label
             >
             <template v-if="source">
               <label
                 >计算方式<select :value="calc.mode" @change="resetCalculation($event.target.value)">
-                  <option v-for="(label, key) in modes" :value="key">{{ label }}</option>
+                  <option v-for="(label, key) in modes" :value="key">{{ $zh(label) }}</option>
                 </select></label
               >
               <label v-if="calc.mode === 'STANDARD'"
@@ -637,7 +658,8 @@ async function removeMetric() {
               >
             </template>
           </div>
-          <p v-if="!sets.length" class="hint">请先在资产中心登记数据集。</p>
+          <PageControls v-if="dsTotal > 20" :page="dsPage" :total="dsTotal" @change="loadChoices" />
+          <p v-if="!dsTotal && !dsSearch && !sets.length" class="hint">请先在资产中心登记数据集。</p>
           <template v-if="source">
             <p v-if="!allowed.length" class="alert error">数据集未开放可计算字段，请先在数据集管理中配置。</p>
             <template v-if="calc.mode === 'CUSTOM'"
@@ -656,7 +678,7 @@ async function removeMetric() {
                   aria-label="分区读取策略"
                   v-model="partition.mode"
                 >
-                  <option v-for="(label, key) in partitions" :value="key">{{ label }}</option>
+                  <option v-for="(label, key) in partitions" :value="key">{{ $zh(label) }}</option>
                 </select></label
               >
               <label v-if="['RANGE', 'DAY'].includes(partition.mode)"
@@ -679,7 +701,7 @@ async function removeMetric() {
           </div>
           <div class="panel pad spaced">
             <div class="bar field-heading">
-              <h3>{{ dimensionLabel }}</h3>
+              <h3>{{ $zh(dimensionLabel) }}</h3>
               <SelectionActions
                 :label="dimensionLabel"
                 :count="config.dimensions.length"
@@ -720,7 +742,7 @@ async function removeMetric() {
   border-radius: 12px;
   box-shadow: 0 20px 56px #17365d30;
 }
-.metric-modal[aria-label="发布确认"] { max-width: 800px; }
+.metric-modal.publish-modal { max-width: 800px; }
 .metric-modal::backdrop { background: #102b4a66; }
 .metric-modal :deep(h2) { color: #17365d; }
 .metric-modal :deep(.panel) { border: none; }

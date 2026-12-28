@@ -1,4 +1,6 @@
 <script setup>
+import { usePage } from '../usePage'
+import PageControls from '../components/PageControls.vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { api } from '../api'
 import DatasetDelete from './DatasetDelete.vue'
@@ -8,8 +10,7 @@ import SelectionActions from './SelectionActions.vue'
 defineProps({ demo: Boolean })
 const uses = { calc: '可计算', group: '可分组', filter: '可筛选' }
 const emptyPartition = () => ({ column: null, mode: 'ALL', start: null, end: null })
-const list = ref([]),
-  sources = ref([]),
+const sources = ref([]),
   draft = ref(null),
   original = ref(null),
   columns = ref([])
@@ -26,15 +27,9 @@ const verified = ref(null),
 const dialog = ref(null),
   details = ref([]),
   detailTitle = ref('')
-const filtered = computed(() =>
-  list.value.filter((d) =>
-    [d.code, d.name, d.owner, d.source].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())
-  )
-)
+const { items: filtered, page, total, loading, load } = usePage('/datasets/page', () => ({ search: search.value }), error)
 const dates = computed(() => columns.value.filter((c) => c.date))
-const bound = computed(() =>
-  list.value.find((d) => d.source === draft.value?.source && d.id !== original.value?.id)
-)
+const bound = ref(null)
 const visibleFields = computed(() =>
   draft.value.fields.filter((f) =>
     (f.name + ' ' + f.label).toLowerCase().includes(fieldSearch.value.toLowerCase())
@@ -76,12 +71,9 @@ const deletion = ref(null)
 const blockers = row => api('/datasets/' + row.id + '/blockers')
 async function removeDataset(row) {
   await api('/datasets/' + row.id + '?revision=' + row.revision, { method: 'DELETE' })
-  list.value = list.value.filter(d => d.id !== row.id)
+  await load()
   error.value = ''
   notice.value = '已删除数据集 · ' + row.name
-}
-async function load() {
-  list.value = await api('/datasets')
 }
 onMounted(() => act(load))
 function clearChecks() {
@@ -102,7 +94,14 @@ function changeSource() {
   previewSearch.value = ''
   previewFields.value = []
   fieldSearch.value = ''
-  if (!bound.value) act(() => inspect('sync'))
+  bound.value = null
+  act(async () => {
+    const source = draft.value.source
+    const result = await api('/datasets/page?' + new URLSearchParams({ page: 1, source }))
+    if (draft.value?.source !== source) return
+    bound.value = result.items.find(d => d.id !== original.value?.id) || null
+    if (!bound.value) await inspect('sync')
+  })
 }
 async function open(row, sync = false) {
   const [items, saved] = await Promise.all([
@@ -110,6 +109,7 @@ async function open(row, sync = false) {
     row ? api('/datasets/' + row.id) : null,
   ])
   sources.value = items
+  bound.value = null
   original.value = saved
   draft.value = saved
     ? structuredClone(saved.config)
@@ -234,7 +234,7 @@ async function save() {
   back()
   search.value = ''
   notice.value = saved.config.name + ' 已保存 · 修订 ' + saved.config.revision
-  await load()
+  await load(1)
 }
 </script>
 <template>
@@ -256,13 +256,13 @@ async function save() {
       <button v-else :disabled="busy" @click="back">‹ 返回数据集管理</button>
     </div>
     <div ref="focusError">
-      <p v-if="error" class="alert error" role="alert">{{ error }}</p>
-      <p v-if="notice" class="alert" role="status">{{ notice }}</p>
+      <p v-if="error" class="alert error" role="alert">{{ $zh(error) }}</p>
+      <p v-if="notice" class="alert" role="status">{{ $zh(notice) }}</p>
     </div>
     <div v-if="!draft" class="panel gridcard">
       <div class="tools">
         <input type="search" placeholder="搜索名称、编码、来源或负责人" v-model="search" /><span class="hint"
-          >共 {{ filtered.length }} 个数据集</span
+          >共 {{ total }} 个数据集</span
         >
       </div>
       <div class="scroll">
@@ -305,9 +305,10 @@ async function save() {
           </tbody>
         </table>
       </div>
+      <PageControls v-if="total > 20" :page="page" :total="total" :busy="loading || busy" @change="load" />
       <p class="empty" v-if="busy">正在读取…</p>
       <p class="empty" v-else-if="!filtered.length && !error">
-        {{ list.length ? '没有匹配的数据集' : '暂无数据集，请先登记来源表' }}
+        {{ search ? '没有匹配的数据集' : '暂无数据集，请先登记来源表' }}
       </p>
     </div>
     <form v-else novalidate @submit.prevent="act(save)">
@@ -316,7 +317,7 @@ async function save() {
           <label
             v-for="[id, label, max] in requiredFields"
             :key="id"
-            ><span><b>*</b> {{ label }}</span>
+            ><span><b>*</b> {{ $zh(label) }}</span>
             <input
               v-model.trim="draft[id]"
               :aria-label="label"
@@ -370,7 +371,7 @@ async function save() {
               </thead>
               <tbody>
                 <tr v-for="c in review.changes">
-                  <td>{{ c.kind }}</td>
+                  <td>{{ $zh(c.kind) }}</td>
                   <td>{{ c.column }}</td>
                   <td>{{ c.before ?? '—' }}</td>
                   <td>{{ c.after ?? '—' }}</td>
@@ -494,7 +495,7 @@ async function save() {
     </form>
     <dialog ref="dialog" class="pad">
       <div class="bar">
-        <h2>{{ detailTitle }}</h2>
+        <h2>{{ $zh(detailTitle) }}</h2>
         <button @click="dialog.close()">关闭</button>
       </div>
       <p v-if="!details.length" class="empty">暂无记录</p>
@@ -510,7 +511,7 @@ async function save() {
         >
         <template v-else
           >{{ r.name }} · {{ r.code }} · {{ r.version }} · {{ r.live ? '已发布' : '草稿' }} · {{ r.column }} ·
-          {{ r.kind }}</template
+          {{ $zh(r.kind) }}</template
         >
       </div>
     </dialog>

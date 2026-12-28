@@ -26,8 +26,12 @@ public class BrowseController {
     private static String j(String column,String path){return "JSON_UNQUOTE(JSON_EXTRACT("+column+", '$."+path+"'))";}
     private Map<String,Object> page(String sql,List<Object> args,int page,int size){return page(sql,args,page,size,false);}
     private Map<String,Object> page(String sql,List<Object> args,int page,int size,boolean ascending){
+        return page(sql,args,page,size,ascending,null);
+    }
+
+    private Map<String,Object> page(String sql,List<Object> args,int page,int size,boolean ascending,Long knownTotal){
         SqlPolicy.require(page>=1&&size>=1&&size<=100,"分页范围无效");
-        long total=Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM ("+sql+") counted",Long.class,args.toArray()));
+        long total=knownTotal!=null ? knownTotal : Objects.requireNonNull(db.queryForObject("SELECT COUNT(*) FROM ("+sql+") counted",Long.class,args.toArray()));
         var values=new ArrayList<>(args);values.add(size);values.add((long)(page-1)*size);
         var items=db.query(sql+" ORDER BY created_at "+(ascending?"ASC":"DESC")+",id "+(ascending?"ASC":"DESC")+" LIMIT ? OFFSET ?",(r,n)->{
             Map<String,Object> item=new LinkedHashMap<>();var metadata=r.getMetaData();
@@ -118,15 +122,41 @@ public class BrowseController {
     @GetMapping("/records") public Map<String,Object> records(@RequestParam(defaultValue="1")int page,@RequestParam(defaultValue="20")int size,@RequestParam String section,@RequestParam(defaultValue="")String search,@RequestParam(defaultValue="")String job,@RequestParam(defaultValue="")String status,@RequestParam(defaultValue="")String type,@RequestParam(defaultValue="")String start,@RequestParam(defaultValue="")String end,@RequestParam(defaultValue="")String tag){
         String types=switch(section){case "releases"->"'PUBLISH','ROLLBACK'";case "backfillRuns"->"'BACKFILL'";case "audit"->"'PAUSE','RESUME','DELETE','TAG_UPDATE','DESCRIPTION_UPDATE'";case "runs"->"'MANUAL_RUN','TASK_RETRY'";default->throw new IllegalArgumentException("记录类型无效");};
         String sql="SELECT CAST(request_id AS CHAR) AS id,operation_type AS type,"+j("request_payload","jobId")+" AS job_id,"+j("request_payload","name")+" AS name,target_table AS target,"+j("request_payload","version")+" AS version,status,created_at,error_message AS error,"+j("request_payload","publishNote")+" AS note,"+j("request_payload","tags")+" AS tags FROM operation_request WHERE operation_type IN ("+types+")";
-        if(section.equals("runs"))sql+=" UNION ALL SELECT CONCAT('task-',CAST(t.doris_job_id AS CHAR),'-',CAST(t.doris_task_id AS CHAR)) AS id,'TASK' AS type,CAST(b.job_id AS CHAR) AS job_id,d.job_name AS name,t.target_table AS target,CAST(v.version_no AS CHAR) AS version,CASE WHEN t.native_status='SUCCESS' THEN 'SUCCEEDED' ELSE t.native_status END AS status,COALESCE(t.native_created_at,t.synced_at) AS created_at,t.error_message AS error,NULL AS note,v.tags_snapshot AS tags FROM doris_task_snapshot t LEFT JOIN doris_job_binding b ON b.cluster_id=t.cluster_id AND b.doris_job_id=t.doris_job_id LEFT JOIN job_definition d ON d.job_id=b.job_id LEFT JOIN job_version v ON v.version_id=b.version_id";
-        String where=" WHERE 1=1";List<Object> args=new ArrayList<>();
+        // Filter both sources before the UNION. Some imported tasks only have a sync timestamp.
+        var times = new ArrayList<Object>();
+        String range = "";
+        if (!start.isBlank()) {
+            range += " AND created_at>=?";
+            times.add(java.time.LocalDateTime.parse(start).minusHours(8));
+        }
+        if (!end.isBlank()) {
+            range += " AND created_at<?";
+            times.add(java.time.LocalDateTime.parse(end).plusMinutes(1).minusHours(8));
+        }
+        sql += range;
+        String tasks = "";
+        List<Object> args = new ArrayList<>(times);
+        if(section.equals("runs")) {
+            tasks = " WHERE 1=1";
+            if (!range.isEmpty()) {
+                tasks += " AND ((1=1" + range.replace("created_at","t.native_created_at")
+                        + ") OR (t.native_created_at IS NULL" + range.replace("created_at","t.synced_at") + "))";
+                args.addAll(times);
+                args.addAll(times);
+            }
+            sql+=" UNION ALL SELECT CONCAT('task-',CAST(t.doris_job_id AS CHAR),'-',CAST(t.doris_task_id AS CHAR)) AS id,'TASK' AS type,CAST(b.job_id AS CHAR) AS job_id,d.job_name AS name,t.target_table AS target,CAST(v.version_no AS CHAR) AS version,CASE WHEN t.native_status='SUCCESS' THEN 'SUCCEEDED' ELSE t.native_status END AS status,COALESCE(t.native_created_at,t.synced_at) AS created_at,t.error_message AS error,NULL AS note,v.tags_snapshot AS tags FROM doris_task_snapshot t LEFT JOIN doris_job_binding b ON b.cluster_id=t.cluster_id AND b.doris_job_id=t.doris_job_id LEFT JOIN job_definition d ON d.job_id=b.job_id LEFT JOIN job_version v ON v.version_id=b.version_id" + tasks;
+        }
+        Long total = null;
+        if (search.isBlank() && job.isBlank() && status.isBlank() && type.isBlank() && tag.isBlank()) {
+            total = ListPage.count(db,"FROM operation_request WHERE operation_type IN ("+types+")" + range,times);
+            if (!tasks.isEmpty()) total += ListPage.count(db,"FROM doris_task_snapshot t" + tasks,args.subList(times.size(),args.size()));
+        }
+        String where=" WHERE 1=1";
         if(!search.isBlank()){where+=" AND (LOWER(name) LIKE ? OR LOWER(target) LIKE ? OR LOWER(note) LIKE ?)";for(int i=0;i<3;i++)args.add("%"+search.toLowerCase()+"%");}
         if(!job.isBlank()){where+=" AND job_id=?";args.add(job);}
         if(!status.isBlank()){where+=" AND status=?";args.add(status);}
         if(!type.isBlank()){where+=" AND type=?";args.add(type);}
         if(!tag.isBlank()){where+=" AND LOWER(tags) LIKE ?";args.add("%"+tag.toLowerCase()+"%");}
-        if(!start.isBlank()){where+=" AND created_at>=?";args.add(java.time.LocalDateTime.parse(start).minusHours(8));}
-        if(!end.isBlank()){where+=" AND created_at<?";args.add(java.time.LocalDateTime.parse(end).plusMinutes(1).minusHours(8));}
-        return page("SELECT * FROM ("+sql+") q"+where,args,page,size);
+        return page("SELECT * FROM ("+sql+") q"+where,args,page,size,false,total);
     }
 }

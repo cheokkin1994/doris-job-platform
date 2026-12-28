@@ -49,6 +49,12 @@ public class PlatformController {
     /** 请求取消只读查询，并返回取消状态。 */
     @DeleteMapping("/queries/{id}") public Map<String,Object> cancel(@PathVariable String id){queries.cancel(id);return Map.of("status","CANCELLED");}
     /** 读取平台标签列表。 */
+    @GetMapping("/tags/options") public List<Tag> options() { return store.tags(); }
+    @GetMapping("/tags/page")
+    public ListPage<TagInfo> tagPage(@RequestParam int page, @RequestParam(defaultValue="") String search,
+            @RequestParam(required=false) TagScope scope) {
+        return store.tagPage(page,search,scope);
+    }
     @GetMapping("/tags") public List<TagInfo> tags(){return store.tagInfo();}
     public record TagRequest(String name,boolean enabled,TagScope scope){}
     /** 校验并新增标签。 */

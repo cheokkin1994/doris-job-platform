@@ -134,14 +134,14 @@ async function run(action) {
           <h3>本次分区读取</h3>
           <div class="options spaced" role="radiogroup" aria-label="分区设置方式">
             <label v-for="(label, key) in strategies" :key="key">
-              <input type="radio" v-model="strategy" :value="key" />{{ label }}
+              <input type="radio" v-model="strategy" :value="key" />{{ $zh(label) }}
             </label>
           </div>
           <div v-if="strategy === 'shared'" class="fields spaced">
             <label
               >统一分区策略
               <select class="source-control" v-model="shared.mode" aria-label="统一分区策略">
-                <option v-for="(name, key) in modes" :key="key" :value="key">{{ name }}</option>
+                <option v-for="(name, key) in modes" :key="key" :value="key">{{ $zh(name) }}</option>
               </select>
             </label>
             <label v-if="['DAY', 'RANGE'].includes(shared.mode)"
@@ -160,8 +160,8 @@ async function run(action) {
             <label
               >{{ leaf.name }} · {{ leaf.code }} V{{ leaf.publishedVersion }}
               <select v-if="leaf.config.partition.column" v-model="overrides[leaf.id].mode">
-                <option value="">沿用指标 · {{ modes[leaf.config.partition.mode] }}</option>
-                <option v-for="(name, key) in modes" :value="key">{{ name }}</option>
+                <option value="">沿用指标 · {{ $zh(modes[leaf.config.partition.mode]) }}</option>
+                <option v-for="(name, key) in modes" :value="key">{{ $zh(name) }}</option>
               </select>
               <span v-else>无分区</span>
             </label>
@@ -191,9 +191,9 @@ async function run(action) {
             v-model="mode"
           >
             <option value="">
-              沿用指标 · {{ modes[partition.mode] }} {{ partition.start }} {{ partition.end }}
+              沿用指标 · {{ $zh(modes[partition.mode]) }} {{ partition.start }} {{ partition.end }}
             </option>
-            <option v-for="(name, key) in modes" :value="key">{{ name }}</option>
+            <option v-for="(name, key) in modes" :value="key">{{ $zh(name) }}</option>
           </select></label
         >
         <label v-if="['DAY', 'RANGE'].includes(mode)">分区日期<input type="date" v-model="start" /></label>
@@ -236,7 +236,7 @@ async function run(action) {
         </div>
       </div>
       <p v-if="busy" role="status">正在核对来源和查询计划…</p>
-      <p v-if="error" class="alert error" role="alert">{{ error }}</p>
+      <p v-if="error" class="alert error" role="alert">{{ $zh(error) }}</p>
       <template v-if="result">
         <p role="status">
           {{ result.executed ? '验算完成' : 'SQL 校验通过'

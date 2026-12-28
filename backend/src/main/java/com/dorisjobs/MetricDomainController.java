@@ -35,6 +35,23 @@ public class MetricDomainController {
         return read("ORDER BY id");
     }
 
+    @GetMapping("/page")
+    public ListPage<Domain> page(@RequestParam int page, @RequestParam(defaultValue="") String search,
+            @RequestParam(required=false) Boolean enabled) {
+        var args = new ArrayList<Object>();
+        String where = "WHERE 1=1";
+        if (enabled != null) {
+            where += " AND enabled=?";
+            args.add(enabled);
+        }
+        if (!search.isBlank()) {
+            where += " AND LOCATE(?,LOWER(CONCAT_WS(' ',name,code,department,owner_name)))>0";
+            args.add(ListPage.term(search));
+        }
+        return new ListPage<>(read(where + " ORDER BY id" + ListPage.limit(page),args.toArray()),
+                ListPage.count(db,"FROM metric_domain " + where,args));
+    }
+
     private static String text(String value, String label, int limit) {
         String trimmed = Objects.toString(value, "").strip();
         if (trimmed.isEmpty() || trimmed.length() > limit)

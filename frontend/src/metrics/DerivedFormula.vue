@@ -1,8 +1,28 @@
 <script setup>
-import { computed, ref } from 'vue'
-const props = defineProps({ catalog: Array, id: String })
+import { computed, ref, watch, onMounted } from 'vue'
+import { api } from '../api'
+import { usePage } from '../usePage'
+import PageControls from '../components/PageControls.vue'
+const props = defineProps({ id: String })
 const formula = defineModel()
 const dimensions = defineModel('dimensions')
+const catalog = ref([])
+const error = ref('')
+watch(formula, (text, _, cleanup) => {
+  const codes = [...new Set(Array.from((text || '').matchAll(/\$\{(\w+)\}/g), m => m[1].toUpperCase()))]
+  catalog.value = []
+  if (!codes.length) return
+  let valid = true
+  const timer = setTimeout(async () => {
+    try {
+      const result = await api('/metrics/catalog/dependencies', { method: 'POST', body: { codes, ids: [] } })
+      if (valid) catalog.value = result
+    } catch (e) {
+      if (valid) error.value = e.message
+    }
+  }, 250)
+  cleanup(() => { valid = false; clearTimeout(timer) })
+}, { immediate: true })
 const common = computed(() => {
   const datasets = new Set(),
     seen = new Set()
@@ -12,19 +32,16 @@ const common = computed(() => {
     seen.add(d.id)
     if (d.datasetId) datasets.add(d.datasetId)
     fields = fields ? fields.filter((f) => d.config.dimensions.includes(f)) : d.config.dimensions
-    for (const id of Object.values(d.config.bindings || {})) visit(props.catalog.find((n) => n.id === id))
+    for (const id of Object.values(d.config.bindings || {})) visit(catalog.value.find((n) => n.id === id))
   }
   for (const [, code] of formula.value.matchAll(/\$\{(\w+)\}/g))
-    visit(props.catalog.find((n) => n.code === code.toUpperCase()))
+    visit(catalog.value.find((n) => n.code === code.toUpperCase()))
   return datasets.size === 1 ? fields : []
 })
 const search = ref('')
-const options = computed(() =>
-  props.catalog.filter(
-    (d) =>
-      d.id !== props.id && (d.name + ' ' + d.code).toLowerCase().includes(search.value.trim().toLowerCase())
-  )
-)
+const { items, page, total, load } = usePage('/metrics/page', () => ({ live: true, search: search.value }), error)
+onMounted(() => load())
+const options = computed(() => items.value.filter(row => row.id !== props.id))
 const editor = ref()
 function insert(code) {
   const el = editor.value
@@ -39,6 +56,8 @@ function insert(code) {
     <h2>衍生公式</h2>
     <p>选择已发布指标插入公式。引用自动跟随上游最新发布版，跨数据集仅验算总值。</p>
     <input type="search" v-model="search" placeholder="搜索已发布指标名称或编码" />
+    <p v-if="error" class="error">{{ $zh(error) }}</p>
+    <PageControls v-if="total > 20" :page="page" :total="total" @change="load" />
     <div class="refs">
       <button v-for="item in options" @click="insert(item.code)">
         {{ item.name }} · {{ item.code }} · V{{ item.publishedVersion }}
@@ -60,7 +79,9 @@ function insert(code) {
     <div v-if="common.length || dimensions?.length">
       <h3>共同分组维度</h3>
       <p class="hint">例如按学院分别计算科研经费和教师人数，再求各学院的人均科研经费。不选维度时只计算总值。</p>
-      <div class="refs">
+      <p v-if="error" class="error">{{ $zh(error) }}</p>
+    <PageControls v-if="total > 20" :page="page" :total="total" @change="load" />
+    <div class="refs">
         <button @click="dimensions = [...common]">全选</button>
         <button @click="dimensions = []">取消全选</button>
         <label v-for="f in common"

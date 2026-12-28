@@ -19,6 +19,11 @@ public class DatasetController {
     }
 
     @GetMapping public List<Map<String,Object>> list(){return service.list();}
+    @GetMapping("/page")
+    public ListPage<Map<String,Object>> page(@RequestParam int page, @RequestParam(defaultValue="") String search,
+            @RequestParam(defaultValue="") String source, @RequestParam(defaultValue="") String selected) {
+        return service.page(page, search, source, selected);
+    }
     @GetMapping("/sources") public List<String> sources(){return source.sources();}
     @GetMapping("/{id}") public Dataset get(@PathVariable String id){return service.get(id);}
     @GetMapping("/{id}/references") public List<Usage> refs(@PathVariable String id){return service.references(id);}

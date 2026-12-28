@@ -1,5 +1,23 @@
 export const quote = (name) => '`' + name.trim() + '`'
 
+export function valueOnly(type) {
+  return /^(JSONB?|BITMAP|HLL|ARRAY\s*<)/i.test(type.trim())
+}
+
+export function aggregations(type) {
+  const t = type.trim().toUpperCase()
+  if (t === 'BITMAP' || t === 'HLL') return [t + '_UNION']
+  const replace = ['REPLACE', 'REPLACE_IF_NOT_NULL']
+  if (valueOnly(t)) return replace
+  const options = ['MIN', 'MAX', ...replace]
+  return /^(CHAR|VARCHAR|STRING|DATE|BOOLEAN)/.test(t) ? options : ['SUM', ...options]
+}
+
+export function syncAggregation(field) {
+  const options = aggregations(field.type)
+  if (!options.includes(field.agg)) field.agg = options[0]
+}
+
 export function columnDefinition(f, aggregate = '') {
   return [
     quote(f.name),
@@ -19,12 +37,15 @@ export function editableColumn(field) {
     type: field.type
       .toUpperCase()
       .replace(/^(BIGINT|INT|SMALLINT|TINYINT)\(\d+\)$/, '$1')
-      .replace('DECIMALV3', 'DECIMAL'),
+      .replaceAll('DECIMALV3', 'DECIMAL')
+      .replaceAll('DATETIMEV2', 'DATETIME')
+      .replaceAll('DATEV2', 'DATE')
+      .replaceAll('JSONB', 'JSON'),
     nullable: field.nullable !== 'NO',
     defaultValue: field.defaultValue,
     emptyDefault: field.emptyDefault,
     comment: field.comment,
-    agg: /^(SUM|MAX|MIN|REPLACE|REPLACE_IF_NOT_NULL)$/i.test(field.extra) ? field.extra.toUpperCase() : '',
+    agg: /^(SUM|MAX|MIN|REPLACE|REPLACE_IF_NOT_NULL|BITMAP_UNION|HLL_UNION)$/i.test(field.extra) ? field.extra.toUpperCase() : '',
   }
   return { ...value, original: value }
 }

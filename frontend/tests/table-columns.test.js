@@ -19,3 +19,17 @@ test('only edited fields appear in a mixed change preview', () => {
     ]
   )
 })
+
+test('complex value columns retain their aggregation when edited', async () => {
+  const { syncAggregation, valueOnly } = await import('../src/components/tableColumns.js')
+  const field = { type: 'bitmap', agg: 'SUM' }
+  for (const [type,agg] of [['bitmap','BITMAP_UNION'],['HLL','HLL_UNION'],['JSON','REPLACE'],['ARRAY<INT>','REPLACE']]) {
+    field.type = type
+    syncAggregation(field)
+    assert.equal(field.agg, agg)
+    assert.equal(valueOnly(type), true)
+    const edited = editableColumn({name:'v',type,extra:agg,defaultValue:'',comment:''})
+    edited.comment = '统计'
+    assert.match(fieldChanges([edited])[0].clause, new RegExp(agg))
+  }
+})

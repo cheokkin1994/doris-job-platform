@@ -1,7 +1,9 @@
 let session
 /** 读取登录会话、模式与 CSRF 凭证；认证失败保留 HTTP 状态供页面处理。 */
 export async function loadSession() {
-  const response = await fetch('/api/session', { credentials: 'same-origin' })
+  const response = await fetch('/api/session', { credentials: 'same-origin', redirect: 'manual' })
+  // 通过前端代理访问时，登录重定向可能指向后端端口。由当前页面发起同源登录。
+  if (response.type === 'opaqueredirect') throw Object.assign(new Error('请登录后继续。'), { status: 401 })
   if (!response.ok) throw Object.assign(new Error(response.status === 401 ? '请登录后继续。' : '无法连接后端服务。'), { status: response.status })
   session = await response.json()
   return session

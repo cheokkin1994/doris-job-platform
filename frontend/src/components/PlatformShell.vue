@@ -1,4 +1,5 @@
 <script setup>
+import { traditional, toggleLanguage } from '../language'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 const props = defineProps({ view: String, titles: Object, mode: String })
@@ -52,14 +53,14 @@ function open(section) {
     <aside id="sidebar" ref="sidebar" :inert="narrow && !drawer">
       <div class="identity">
         <img src="/must.png" alt="MUST 校徽" width="44" height="44">
-        <div><strong>MUST</strong><span>數據開發平台</span></div>
+        <div><strong>MUST</strong><span>数据开发平台</span></div>
         <button v-if="drawer" aria-label="关闭导航" @click="toggleMenu">×</button>
       </div>
       <nav aria-label="平台模块">
-        <button v-for="section in sections" :key="section.name" :title="section.name" :aria-label="section.name"
+        <button v-for="section in sections" :key="section.name" :title="$zh(section.name)" :aria-label="$zh(section.name)"
           :class="{ active: current === section }" :aria-current="current === section ? 'true' : undefined" @click="open(section)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="section.icon"/></svg>
-          <span>{{ section.name }}</span>
+          <span>{{ $zh(section.name) }}</span>
         </button>
       </nav>
     </aside>
@@ -69,12 +70,16 @@ function open(section) {
           :aria-label="narrow ? '打开导航' : compact ? '展开导航' : '收起导航'" @click="toggleMenu">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
         </button>
-        <span>{{ current.name }}</span><span class="divider">/</span><strong>{{ titles[view] }}</strong>
+        <span>{{ $zh(current.name) }}</span><span class="divider">/</span><strong>{{ $zh(titles[view]) }}</strong>
         <span v-if="mode" class="environment" :class="{ prod: mode !== 'demo' }">{{ mode === 'demo' ? 'DEMO' : 'PROD' }}</span>
+        <button class="language" type="button" translate="no" @click="toggleLanguage"
+          :aria-label="traditional ? '切换到简体中文' : '切換到繁體中文'">
+          {{ traditional ? '简体' : '繁體' }}
+        </button>
       </header>
       <nav ref="tabs" aria-label="功能导航">
         <button v-for="page in current.pages" :key="page" :aria-current="tab === page ? 'page' : undefined"
-          @click="emit('navigate', page)">{{ titles[page] }}</button>
+          @click="emit('navigate', page)">{{ $zh(titles[page]) }}</button>
       </nav>
       <slot />
     </div>
@@ -106,7 +111,9 @@ header { gap: 12px; height: 62px; padding: 0 32px 0 22px; color: #667085; font-s
 header button, .identity button { padding: 9px; }
 header strong { color: #1d2939; }
 .divider { color: #a9b5c5; }
-.environment { margin-left: auto; color: var(--blue); background: #eaf1fb; border-radius: 5px; padding: 5px 10px; font: bold 11px Arial,sans-serif; letter-spacing: .6px; }
+header strong { margin-right: auto; }
+header .language { flex: none; padding: 5px 9px; color: #2455a4; border: 1px solid #d5dfef; border-radius: 5px; font-size: 13px; }
+.environment { color: var(--blue); background: #eaf1fb; border-radius: 5px; padding: 5px 10px; font: bold 11px Arial,sans-serif; letter-spacing: .6px; }
 .prod { color: #16614e; background: #e5f6ef; }
 .workspace nav { gap: 28px; padding: 0 32px; overflow-x: auto; }
 .workspace nav button { height: 49px; padding: 0 2px; border-radius: 0; }
@@ -118,6 +125,8 @@ header strong { color: #1d2939; }
   .identity button { margin-left: auto; font-size: 20px; }
   .shade { position: fixed; inset: 0; z-index: 4; background: #10223b55; }
   header { height: 54px; gap: 7px; padding: 0 12px 0 4px; }
+  header strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header > span { white-space: nowrap; }
   .workspace nav { gap: 20px; padding: 0 14px; }
 }
 </style>

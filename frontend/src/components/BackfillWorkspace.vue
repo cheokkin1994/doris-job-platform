@@ -134,8 +134,8 @@ onMounted(async () => {try{await loadChoices();for(const id of props.initialJobI
 </script>
 <template>
   <div class="hero"><div><h1>历史回填</h1><p>多选 Job，按业务日期覆盖分区 · UTC+8</p></div><button :disabled="busy" @click="form.start = day(0); form.end = day(0)">日期设为今天</button></div>
-  <p v-if="progressText" role="status" class="muted">{{ progressText }}</p>
-  <p v-if="error" role="alert" class="error">{{ error }}</p>
+  <p v-if="progressText" role="status" class="muted">{{ $zh(progressText) }}</p>
+  <p v-if="error" role="alert" class="error">{{ $zh(error) }}</p>
   <div class="panel pad"><div class="fields"><label>搜索 Job<input v-model="search.name" type="search" :disabled="busy"></label><label>目标表<input v-model="search.target" type="search" :disabled="busy"></label><label>标签<input v-model="search.tag" type="search" :disabled="busy"></label></div><div class="actions spaced"><button :disabled="busy || !filtered.length" @click="selectResults">全选匹配任务（{{ pickTotal }}）</button><button :disabled="busy || !chosen.length" @click="chosen = []">清空选择</button><span class="muted">已选择 {{ selected.length }} / {{ pickTotal }} 个匹配 Job，筛选不会移除已选择的 Job。</span></div>
     <PageControls :page="pickPage" :total="pickTotal" :busy="busy" @change="page=>loadChoices(page).catch(e=>error=e.message)" /><div class="job-picks spaced"><label v-for="job in filtered" :key="job.id" class="check"><input type="checkbox" :checked="chosen.includes(job.id)" :disabled="busy" @change="toggle(job)"><span>{{ job.name }} · <code>{{ job.target }}</code> · v{{ job.version }}</span></label><p v-if="!filtered.length" class="muted">没有符合条件的已发布 Job。</p></div>
   </div>

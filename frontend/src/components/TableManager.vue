@@ -1,7 +1,11 @@
 <script setup>
-import { columnDefinition, editableColumn, fieldChanges, quote } from './tableColumns'
+import PageControls from './PageControls.vue'
+import { usePage } from '../usePage'
+import { aggregations, syncAggregation, valueOnly, columnDefinition, editableColumn, fieldChanges, quote } from './tableColumns'
+import SourcePicker from '../metrics/SourcePicker.vue'
+import TablePartitions from './TablePartitions.vue'
 import TableSample from './TableSample.vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { platformTime } from '../time'
 
@@ -11,13 +15,8 @@ const request = (path, body) => api('/table-admin' + path, body ? { method: 'POS
 const db = ref(''),
   search = ref(''),
   catalog = ref({ databases: [], tables: [] })
-const rows = computed(() =>
-  catalog.value.tables.filter(
-    (t) =>
-      (!db.value || t.name.startsWith(db.value + '.')) &&
-      (t.name + ' ' + t.comment).toLowerCase().includes(search.value.trim().toLowerCase())
-  )
-)
+const rows = computed(() => catalog.value.tables)
+const page = ref(1)
 const target = ref(''),
   detail = ref(null),
   tab = ref('字段结构'),
@@ -29,10 +28,14 @@ const draft = ref(null),
   preview = ref(null),
   confirmation = ref('')
 const editor = ref(null)
-const historyDialog = ref(null),
-  recent = ref([])
+const historyDialog = ref(null)
+const { items: recent, page: recentPage, total: recentTotal, load: loadRecent } =
+  usePage('/table-admin/history/page', () => ({ target: '' }), error)
+const { items: historyRows, page: historyPage, total: historyTotal, load: loadChanges } =
+  usePage('/table-admin/history/page', () => ({ target: target.value }), error,
+    () => !!detail.value && tab.value === '变更记录')
 async function showHistory() {
-  recent.value = await request('/history?target=')
+  await loadRecent(1)
   historyDialog.value.showModal()
 }
 function resetList() {
@@ -70,7 +73,8 @@ const dragIndex = ref(null)
 function moveField(to) {
   if (dragIndex.value === null) return
   const fields = draft.value.fields
-  fields.splice(to, 0, fields.splice(dragIndex.value, 1)[0])
+  const from = dragIndex.value
+  if (fields[from].isKey === fields[to].isKey) fields.splice(to, 0, fields.splice(from, 1)[0])
   dragIndex.value = null
 }
 function duplicate(f) {
@@ -83,6 +87,11 @@ function insertField(i, copy) {
   if (draft.value.kind === '编辑表结构') {
     field.inserted = i < fields.length - 1
     field.agg = /AGGREGATE KEY/i.test(detail.value.ddl) ? field.agg || 'SUM' : ''
+  }
+  if (draft.value.kind === '建表') {
+    field.rowId = ++fieldId
+    field.isKey = false
+    i = Math.max(i, keyFields.value.length - 1)
   }
   fields.splice(i + 1, 0, field)
 }
@@ -109,11 +118,12 @@ async function poll() {
   const last = detail.value
   busy.value = true
   try {
-    if (historyDialog.value?.open) recent.value = await request('/history?target=')
+    if (historyDialog.value?.open) await loadRecent()
     if (!active(last?.history)) return
     const name = target.value
     const history = await request(url('history', name))
     if (disposed || last !== detail.value) return
+    if (tab.value === '变更记录') await loadChanges()
     if (active(history)) last.history = history
     else {
       const data = await request(url('detail', name))
@@ -142,21 +152,29 @@ function editProperty(row) {
   draft.value.property = row.key
   draft.value.value = row.value
 }
-const displayKeys = ['PartitionName', 'Range', 'Buckets', 'DataSize', 'RowCount']
-const labels = {
-  PartitionName: '分区',
-  Range: '范围',
-  Buckets: '分桶数',
-  DataSize: '数据量',
-  RowCount: '行数',
-}
-const column = () => ({ name: '', type: 'BIGINT', nullable: true, comment: '', defaultValue: '', agg: 'SUM' })
+let fieldId = 0
+const column = () => ({ rowId: ++fieldId, isKey: false, name: '', type: 'BIGINT', nullable: true, comment: '', defaultValue: '', agg: 'SUM' })
 const types = [
   'DATE',
   'DATETIME',
+  'DATETIME(3)',
+  'DATETIME(6)',
+  'CHAR(32)',
+  'JSON',
+  'BITMAP',
+  'HLL',
+  'ARRAY<STRING>',
+  'ARRAY<INT>',
+  'ARRAY<BIGINT>',
+  'ARRAY<DATE>',
   'BIGINT',
   'INT',
+  'TINYINT',
+  'SMALLINT',
+  'LARGEINT',
+  'FLOAT',
   'VARCHAR(128)',
+  'VARCHAR(255)',
   'DECIMAL(18,2)',
   'STRING',
   'BOOLEAN',
@@ -195,9 +213,26 @@ async function run(fn) {
     busy.value = false
   }
 }
-async function load() {
-  catalog.value = await request('')
+let listToken = 0
+let searchTimer
+async function load(next = page.value) {
+  clearTimeout(searchTimer)
+  const token = ++listToken
+  const result = await request('?' + new URLSearchParams({ database: db.value, search: search.value, page: next }))
+  if (token !== listToken) return
+  const last = Math.max(1, Math.ceil(result.total / 20))
+  if (next > last) return load(last)
+  catalog.value = result
+  page.value = next
 }
+watch([db, search], () => {
+  listToken++
+  catalog.value.tables = []
+  catalog.value.total = 0
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => load(1).catch(e => error.value = e.message), 300)
+}, { flush: 'sync' })
+onUnmounted(() => clearTimeout(searchTimer))
 onMounted(() => {
   if (!props.demo) {
     run(load)
@@ -214,13 +249,18 @@ async function open(name) {
   tab.value = '字段结构'
 }
 async function selectTab(name) {
-  if (name === '分区管理') extra.value = await request(url('partitions'))
+  if (name === '分区管理') {
+    const parts = await request(url('partitions'))
+    if (tab.value === name) detail.value = await request(url('detail'))
+    extra.value = parts
+  }
   if (name === '变更记录') {
     const history = await request(url('history'))
     if (pending.value && !active(history)) detail.value = await request(url('detail'))
     else detail.value.history = history
   }
   tab.value = name
+  if (name === '变更记录') await loadChanges(1)
 }
 function edit(kind, field = {}) {
   error.value = notice.value = confirmation.value = ''
@@ -230,11 +270,11 @@ function edit(kind, field = {}) {
     database: db.value || '',
     name: '',
     model: 'DUPLICATE',
-    keys: 1,
-    bucket: 'dt',
-    buckets: 'AUTO',
+    bucket: [],
+    buckets: '3',
+    partitionId: null,
     replicas: 1,
-    partition: 'none',
+    partition: 'daily',
     comment: '',
     raw: '',
     fields:
@@ -242,8 +282,7 @@ function edit(kind, field = {}) {
         ? detail.value.columns.map(editableColumn)
         : kind === '建表'
         ? [
-            { ...column(), name: 'dt', type: 'DATE', nullable: false },
-            { ...column(), name: 'amount' },
+            { ...column(), isKey: true, name: 'dt', type: 'DATE', nullable: false },
           ]
         : [
             {
@@ -263,15 +302,52 @@ function edit(kind, field = {}) {
     start: '',
     end: '',
   }
+  if (kind === '建表') draft.value.partitionId = draft.value.fields[0].rowId
   editor.value.showModal()
 }
-function definition(f, index) {
-  const d = draft.value
-  return columnDefinition(f, d.model === 'AGGREGATE' && index >= d.keys ? f.agg || 'SUM' : '')
+function changeType(f, type) {
+  f.type = type
+  if (draft.value.kind === '建表' || f.agg) syncAggregation(f)
 }
+const keyLabel = computed(() => ({ DUPLICATE: '排序键', UNIQUE: '唯一键', AGGREGATE: '聚合键' })[draft.value?.model])
+const keyFields = computed(() => draft.value?.fields.filter(f => f.isKey) || [])
+function toggleKey(f, checked) {
+  f.isKey = checked
+  draft.value.fields.sort((a,b) => Number(b.isKey) - Number(a.isKey))
+}
+function definition(f) {
+  const d = draft.value
+  return columnDefinition(f, d.model === 'AGGREGATE' && !f.isKey ? f.agg || 'SUM' : '')
+}
+const bucketNames = computed(() => {
+  const d = draft.value
+  if (d?.kind !== '建表') return []
+  const fields = d.model === 'DUPLICATE' ? d.fields : keyFields.value
+  return [...new Set(fields.filter(f => !valueOnly(f.type)).map(f => f.name.trim()).filter(Boolean))]
+})
+const suggestedBucket = computed(() => {
+  const d = draft.value
+  const candidates = bucketNames.value.filter(name => d.partition === 'none' || name !== partitionColumn.value?.name.trim())
+  return candidates.find(name => keyFields.value.some(f => f.name.trim() === name)) || candidates[0]
+})
+watch(bucketNames, names => {
+  const d = draft.value
+  if (d?.kind === '建表') d.bucket = d.bucket.filter(name => names.includes(name))
+})
+const dateFields = computed(() => draft.value?.kind === '建表'
+  ? draft.value.fields.filter(f => f.type.trim().toUpperCase() === 'DATE' && f.name.trim())
+  : [])
+const partitionColumn = computed(() => draft.value?.partition === 'none'
+  ? null : dateFields.value.find(f => f.rowId === draft.value?.partitionId))
+watch(partitionColumn, field => {
+  if (!field) return
+  field.nullable = false
+  if (!field.isKey) toggleKey(field, true)
+})
 const change = computed(() => {
   const d = draft.value
   if (!d) return null
+  if (d.kind === '新建库') return { action: 'CREATE_DATABASE', target: d.name.trim(), clause: d.comment.trim() }
   const creating = ['建表', '复制表', 'DDL 建表'].includes(d.kind)
   const data = {
     target: creating ? d.database + '.' + d.name.trim() : target.value,
@@ -281,15 +357,14 @@ const change = computed(() => {
   }
   switch (d.kind) {
     case '建表': {
-      const keys = d.fields
-        .slice(0, d.keys)
+      const keys = keyFields.value
         .map((f) => quote(f.name))
         .join(', ')
       const partition =
         d.partition === 'daily'
-          ? ' AUTO PARTITION BY RANGE (date_trunc(' + quote(d.fields[0].name) + ", 'day')) ()"
+          ? ' AUTO PARTITION BY RANGE (date_trunc(' + quote(partitionColumn.value?.name || '') + ", 'day')) ()"
           : d.partition === 'range'
-          ? ' PARTITION BY RANGE (' + quote(d.fields[0].name) + ') ()'
+          ? ' PARTITION BY RANGE (' + quote(partitionColumn.value?.name || '') + ') ()'
           : ''
       data.action = 'CREATE'
       data.clause =
@@ -303,7 +378,7 @@ const change = computed(() => {
         (d.comment ? " COMMENT '" + d.comment + "'" : '') +
         partition +
         ' DISTRIBUTED BY HASH (' +
-        quote(d.bucket) +
+        d.bucket.map(quote).join(', ') +
         ') BUCKETS ' +
         d.buckets +
         ' PROPERTIES ("replication_num"="' +
@@ -329,12 +404,6 @@ const change = computed(() => {
     case '重命名字段':
       data.clause = 'RENAME COLUMN ' + quote(d.previous) + ' ' + quote(d.name)
       break
-    case '新增分区':
-      data.clause = 'ADD PARTITION ' + quote(d.name) + " VALUES [('" + d.start + "'), ('" + d.end + "'))"
-      break
-    case '删除分区':
-      data.clause = 'DROP PARTITION ' + quote(d.previous)
-      break
     case '修改属性':
       data.clause = 'SET ("' + d.property + '"="' + d.value + '")'
       break
@@ -354,15 +423,25 @@ function useSql() {
   draft.value.kind = 'DDL 建表'
 }
 async function check() {
+  if (change.value.action === 'CREATE_DATABASE') {
+    const name = change.value.target
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(name)) throw Error('请按提示填写数据库名称')
+    if (catalog.value.databases.some(n => n.toLowerCase() === name.toLowerCase())) throw Error('数据库已存在')
+  }
   if (change.value.action === 'CREATE' || change.value.action === 'COPY') {
     if (!draft.value.database || !draft.value.name.trim()) throw Error('请选择数据库并填写表名')
   }
   if (draft.value.kind === '建表') {
     const d = draft.value
-    if (!Number.isInteger(d.keys) || d.keys < 1 || d.keys > d.fields.length) throw Error('请核对 Key 列数')
-    if (!d.fields.slice(0, d.keys).some((f) => f.name === d.bucket)) throw Error('请从 Key 列选择分桶字段')
-    if (d.partition !== 'none' && d.fields[0].type.toUpperCase() !== 'DATE')
-      throw Error('日期分区要求首列使用 DATE')
+    if (!d.comment.trim()) throw Error('请填写表注释')
+    const missing = d.fields.findIndex(f => !f.comment.trim())
+    if (missing >= 0) throw Error('请填写第 ' + (missing + 1) + ' 个字段的注释')
+    if (!keyFields.value.length) throw Error('请至少勾选一个' + keyLabel.value)
+    const invalidKey = keyFields.value.find(f => valueOnly(f.type))
+    if (invalidKey) throw Error(invalidKey.name + ' 的类型不能作为 Key，请取消该字段的勾选')
+    if (!d.bucket.length || d.bucket.some(name => !bucketNames.value.includes(name))) throw Error('请选择有效的 Hash 分桶字段')
+    if (d.partition !== 'none' && (!partitionColumn.value?.isKey || partitionColumn.value.nullable))
+      throw Error('请选择 DATE 类型的分区字段')
     if (new Set(d.fields.map((f) => f.name.trim().toLowerCase())).size !== d.fields.length)
       throw Error('字段名重复')
   }
@@ -386,9 +465,17 @@ async function execute() {
   notice.value = '已提交至 Doris'
   detail.value = null
   await load()
+  if (data.action === 'CREATE_DATABASE') {
+    const visible = catalog.value.databases.includes(data.target)
+    db.value = visible ? data.target : ''
+    search.value = ''
+    notice.value = '已创建数据库 · ' + data.target + (visible ? '' : '。当前只读账号暂不可见，请核对授权后刷新。')
+    return
+  }
   if (data.action !== 'DROP') await open(data.target)
   if (data.action !== 'DROP' && (data.action === 'COLUMNS' || /COLUMN/i.test(data.clause))) {
     tab.value = '变更记录'
+    await loadChanges(1)
     notice.value = pending.value ? '已提交，执行结果将自动更新。' : '请查看本次变更结果'
   }
 }
@@ -414,11 +501,11 @@ function close() {
           <button @click="resetList">返回列表</button>
           <select class="more" aria-label="更多操作" @change="showMore" :disabled="busy">
             <option value="">更多操作</option>
-            <option>建表 DDL</option>
-            <option>复制表</option>
-            <option>重载结构</option>
-            <option :disabled="pending">自定义 DDL</option>
-            <option :disabled="pending">删除表</option>
+            <option value="建表 DDL">建表 DDL</option>
+            <option value="复制表">复制表</option>
+            <option value="重载结构">重载结构</option>
+            <option :disabled="pending" value="自定义 DDL">自定义 DDL</option>
+            <option :disabled="pending" value="删除表">删除表</option>
           </select>
           <button :disabled="pending || busy" @click="edit('编辑表结构')">编辑表结构</button>
           <button class="primary" @click="$emit('job', target)">
@@ -427,6 +514,7 @@ function close() {
         </template>
         <template v-else
           ><button @click="run(showHistory)">变更记录</button
+          ><button @click="edit('新建库')">＋ 新建库</button
           ><button @click="edit('DDL 建表')">DDL 建表</button
           ><button class="primary" @click="edit('建表')">＋ 新建表</button></template
         >
@@ -434,18 +522,15 @@ function close() {
     </div>
     <p v-if="demo" class="panel pad">表管理需要连接 Doris，请使用本机 Doris 验收环境。</p>
     <template v-else>
-      <p class="error" v-if="error && !draft" role="alert">{{ error }}</p>
-      <p v-if="notice" role="status">{{ notice }}</p>
+      <p class="error" v-if="error && !draft" role="alert">{{ $zh(error) }}</p>
+      <p v-if="notice" role="status">{{ $zh(notice) }}</p>
       <fieldset :disabled="busy" class="panel pad">
         <template v-if="!detail">
           <div class="bar">
-            <select v-model="db" aria-label="数据库">
-              <option value="">全部数据库</option>
-              <option v-for="name in catalog.databases">{{ name }}</option>
-            </select>
+            <SourcePicker v-model="db" database :sources="catalog.databases" class="database-picker" />
             <input type="search" v-model="search" placeholder="搜索表名、注释" /><button @click="run(load)">
               刷新</button
-            ><span>共 {{ rows.length }} 张表</span>
+            ><span>共 {{ catalog.total || 0 }} 张表</span>
           </div>
           <div class="scroll">
             <table>
@@ -454,8 +539,8 @@ function close() {
                   <th>库名 / 表名</th>
                   <th>表注释</th>
                   <th>模型</th>
-                  <th>分区数</th>
-                  <th>估算行数</th>
+                  <th title="来自 Doris 元数据 PARTITION_NUM，可在分区管理查看明细">分区数</th>
+                  <th title="来自 Doris 元数据 TABLE_ROWS，可能与实时 COUNT(*) 不同">估算行数</th>
                   <th>容量</th>
                   <th>目标 Job</th>
                   <th>操作</th>
@@ -467,7 +552,7 @@ function close() {
                     <button class="link" @click="run(() => open(row.name))">{{ row.name }}</button>
                   </td>
                   <td>{{ row.comment }}</td>
-                  <td>{{ models[row.model] || row.model || '—' }}</td>
+                  <td>{{ $zh(models[row.model] || row.model || '—') }}</td>
                   <td>{{ row.partitions || '—' }}</td>
                   <td>{{ row.rows || '—' }}</td>
                   <td>{{ size(row.bytes) }}</td>
@@ -482,11 +567,13 @@ function close() {
               </tbody>
             </table>
           </div>
-          <p v-if="!rows.length">{{ busy ? '正在加载…' : '暂无匹配的表' }}</p>
+          <PageControls v-if="catalog.total > 20" :page="page" :total="catalog.total" @change="n => run(() => load(n))" />
+          <p v-if="!db">请选择数据库查看表。</p>
+          <p v-else-if="!rows.length">{{ busy ? '正在加载…' : '暂无匹配的表' }}</p>
         </template>
         <template v-else>
           <p v-if="currentTable">
-            {{ models[currentTable.model] || currentTable.model }} · {{ currentTable.partitions }} 个分区 ·
+            {{ $zh(models[currentTable.model] || currentTable.model) }} · {{ currentTable.partitions }} 个分区 ·
             {{ size(currentTable.bytes) }} · {{ currentTable.jobs }} 个目标 Job
           </p>
           <div class="bar tabs">
@@ -495,7 +582,7 @@ function close() {
               :class="{ chosen: name === tab }"
               @click="run(() => selectTab(name))"
             >
-              {{ name }}
+              {{ $zh(name) }}
             </button>
             <span v-if="pending">变更执行中 · 自动刷新</span>
           </div>
@@ -546,7 +633,7 @@ function close() {
                 <tbody>
                   <tr v-for="r in tableProperties">
                     <td>
-                      {{ propertyLabels[r.key] || r.key }}
+                      {{ $zh(propertyLabels[r.key] || r.key) }}
                       <small v-if="propertyLabels[r.key]">{{ r.key }}</small>
                     </td>
                     <td>{{ r.value }}</td>
@@ -573,51 +660,20 @@ function close() {
           />
           <template v-else-if="tab === '变更记录'">
             <button @click="run(() => selectTab(tab))">刷新记录</button>
-            <article v-for="r in detail.history" :key="r.change_id" class="record">
+            <article v-for="r in historyRows" :key="r.change_id" class="record">
               <div class="bar">
-                <strong :class="r.state">{{ statusText[r.state] }}</strong> {{ r.actor }} ·
+                <strong :class="r.state">{{ $zh(statusText[r.state]) }}</strong> {{ r.actor }} ·
                 {{ platformTime(r.created_at) }}
                 <span v-if="r.job_id">Doris Job {{ r.job_id }} {{ r.progress }}</span>
               </div>
               <pre>{{ r.ddl_sql }}</pre>
               <p class="red" v-if="r.detail">{{ r.detail }}</p>
             </article>
-            <p v-if="!detail.history.length">暂无变更记录</p>
+            <PageControls v-if="historyTotal > 20" :page="historyPage" :total="historyTotal" @change="loadChanges" />
+            <p v-if="!historyRows.length">暂无变更记录</p>
           </template>
-          <template v-else>
-            <div class="bar">
-              <button v-if="tab === '分区管理'" :disabled="pending" @click="edit('新增分区')">新增分区</button
-              ><button @click="run(() => selectTab(tab))">刷新{{ tab }}</button>
-            </div>
-            <div v-if="extra.length" class="scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th v-for="k in displayKeys">{{ labels[k] }}</th>
-                    <th v-if="tab === '分区管理'">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in extra">
-                    <td v-for="k in displayKeys">
-                      {{ row[k] }}
-                    </td>
-                    <td v-if="tab === '分区管理'">
-                      <button
-                        v-if="row.PartitionKey"
-                        :disabled="pending"
-                        class="link red"
-                        @click="edit('删除分区', { name: row.PartitionName })"
-                      >
-                        删除分区
-                      </button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-else>暂无{{ tab }}</p>
-          </template>
+          <TablePartitions v-else-if="tab === '分区管理'" :rows="extra" :properties="tableProperties"
+            :labels="propertyLabels" @refresh="run(() => selectTab(tab))" />
         </template>
       </fieldset>
     </template>
@@ -630,67 +686,85 @@ function close() {
     </dialog>
     <dialog ref="historyDialog">
       <div class="bar">
-        <h2>最近 50 次变更</h2>
+        <h2>表变更记录</h2>
         <button @click="historyDialog.close()">关闭</button>
       </div>
+      <PageControls v-if="recentTotal > 20" :page="recentPage" :total="recentTotal" @change="loadRecent" />
       <p v-if="!recent.length">暂无变更</p>
       <article v-for="r in recent">
-        <strong>{{ r.target_name }}</strong> · {{ r.actor }} · {{ platformTime(r.created_at) }} · {{ statusText[r.state] }}
+        <strong>{{ r.target_name }}</strong> · {{ r.actor }} · {{ platformTime(r.created_at) }} · {{ $zh(statusText[r.state]) }}
         <pre>{{ r.ddl_sql }}</pre>
         <p v-if="r.detail">{{ r.detail }}</p>
       </article>
     </dialog>
     <dialog
-      :class="{ wide: draft?.kind === '编辑表结构' }"
+      :class="{ databaseDialog: draft?.kind === '新建库', wide: draft?.kind === '编辑表结构', creating: draft?.kind === '建表' && !preview }"
       ref="editor"
       @close="close"
       @cancel="busy && $event.preventDefault()"
     >
       <fieldset v-if="draft" :disabled="busy">
         <div class="bar">
-          <h2>{{ draft.kind }}</h2>
+          <h2>{{ $zh(draft.kind) }}</h2>
           <button @click="editor.close()">取消</button>
         </div>
-        <p v-if="error" role="alert" class="error">{{ error }}</p>
+        <p v-if="error" role="alert" class="error">{{ $zh(error) }}</p>
         <template v-if="!preview">
-          <div class="bar" v-if="['建表', '复制表', 'DDL 建表'].includes(draft.kind)">
-            <label
-              >数据库<select v-model="draft.database">
-                <option value="" disabled>请选择数据库</option>
-                <option v-for="n in catalog.databases">{{ n }}</option>
-              </select></label
-            >
-            <label>表名<input v-model="draft.name" /></label>
+          <div v-if="draft.kind === '新建库'" class="databaseForm">
+            <label>数据库名称<input v-model="draft.name" maxlength="64" placeholder="例如 ads_research" /></label>
+            <span>以字母或下划线开头，仅限英文字母、数字和下划线，最多 64 个字符。</span>
+            <label>建库备注（选填）<input v-model="draft.comment" maxlength="256" placeholder="仅保存到平台变更记录" /></label>
+          </div>
+          <div class="bar settings" v-if="['建表', '复制表', 'DDL 建表'].includes(draft.kind)">
+            <SourcePicker v-model="draft.database" database :sources="catalog.databases" class="database-picker half" />
+            <label class="half"><span><b class="red">*</b> 表名</span><input required v-model="draft.name" /></label>
           </div>
           <template v-if="draft.kind === '建表'">
-            <div class="bar">
-              <label
+            <div class="bar settings">
+              <label class="half"
                 >表模型<select v-model="draft.model">
                   <option>DUPLICATE</option>
                   <option>UNIQUE</option>
                   <option>AGGREGATE</option>
                 </select></label
               >
-              <label
-                >前 N 列为 Key<input type="number" min="1" :max="draft.fields.length" v-model="draft.keys"
-              /></label>
-              <label>表注释<input v-model="draft.comment" /></label>
+              <label class="half"><span><b class="red">*</b> 表注释</span><input required maxlength="512" v-model="draft.comment" /></label>
             </div>
-            <div class="bar">
-              <label
-                >Hash 分桶字段<select v-model="draft.bucket">
-                  <option v-for="f in draft.fields.slice(0, draft.keys)">{{ f.name }}</option>
-                </select></label
-              >
-              <label>分桶数<input v-model="draft.buckets" /></label
+            <div class="bar settings">
+              <label>分桶数<input title="填写正整数，或输入 AUTO 由 Doris 自动估算桶数" v-model="draft.buckets" /></label
               ><label>副本数<input type="number" min="1" v-model="draft.replicas" /></label>
               <label
-                >首列分区<select v-model="draft.partition">
+                >分区方式<select v-model="draft.partition">
                   <option value="none">无分区</option>
                   <option value="daily">按日自动分区</option>
                   <option value="range">手动日期范围</option>
                 </select></label
               >
+              <label>分区字段<select v-model="draft.partitionId" :disabled="draft.partition === 'none'">
+                <option v-if="draft.partition === 'none'" :value="draft.partitionId">不适用</option>
+                <template v-else>
+                  <option v-if="!partitionColumn" disabled :value="draft.partitionId">请选择日期字段</option>
+                  <option v-for="f in dateFields" :key="f.rowId" :value="f.rowId">{{ f.name }}</option>
+                </template>
+              </select></label>
+            </div>
+            <div class="key-summary">
+              <strong>{{ $zh(keyLabel) }}</strong>
+              <span>{{ keyFields.map(f => f.name || '未命名').join(' + ') || '请在字段定义中勾选' }}</span>
+              <span v-if="draft.model === 'UNIQUE' && keyFields.length">按以上字段组合去重</span>
+            </div>
+            <div class="key-summary" role="group" aria-label="Hash 分桶字段">
+              <strong><b class="red">*</b> Hash 分桶字段（可多选）</strong>
+              <label v-for="name in bucketNames" :key="name">
+                <input type="checkbox" v-model="draft.bucket" :value="name" />{{ name }}<span v-if="name === suggestedBucket">（推荐）</span>
+              </label>
+              <span v-if="draft.model !== 'DUPLICATE'">可选部分或全部 Key 列</span>
+            </div>
+            <div v-if="draft.partition !== 'none'">
+              <span role="alert" v-if="!partitionColumn">请添加并选择 DATE 类型的分区字段。</span>
+              <span v-else-if="!draft.bucket.length && !suggestedBucket" class="partition-hint">建议添加取值分散的业务字段用于分桶{{ draft.model === 'DUPLICATE' ? '。' : '，并勾选为' + keyLabel + '。' }}</span>
+              <span class="partition-hint" v-else-if="draft.bucket.length === 1 && draft.bucket[0] === partitionColumn.name.trim()">按日分区时，同一天的记录会落在同一个桶。建议选择取值分散的业务字段分桶。</span>
+
             </div>
           </template>
           <template v-if="draft.kind === '编辑表结构'">
@@ -713,7 +787,7 @@ function close() {
                 </thead>
                 <tbody>
                   <tr v-for="(f, i) in draft.fields" :class="changeKinds.get(f)">
-                    <td>{{ changeKinds.get(f) || '—' }}</td>
+                    <td>{{ $zh(changeKinds.get(f) || '—') }}</td>
                     <td>
                       <input v-if="!f.original" v-model="f.name" aria-label="新增字段名" /><span v-else>{{
                         f.name
@@ -722,12 +796,13 @@ function close() {
                     <td>
                       <input
                         list="batchTypes"
+                        @input="changeType(f, $event.target.value)"
                         v-model="f.type"
                         :disabled="f.deleted"
                         :aria-label="f.name + '类型'"
                       />
                       <select v-if="f.agg" v-model="f.agg" :disabled="f.deleted">
-                        <option v-for="a in ['SUM', 'MIN', 'MAX', 'REPLACE', 'REPLACE_IF_NOT_NULL']">
+                        <option v-for="a in aggregations(f.type)">
                           {{ a }}
                         </option>
                       </select>
@@ -765,49 +840,49 @@ function close() {
             </div>
           </template>
           <template v-if="draft.kind === '建表'">
+            <h3 class="fields-title">字段定义 · {{ draft.fields.length }}</h3>
+            <p v-if="partitionColumn">分区字段 {{ partitionColumn.name }} 已锁定为非空{{ $zh(keyLabel) }}。切换分区字段或选择无分区后可修改。</p>
+            <p>勾选后自动排到前面，可拖动左侧手柄调整同组顺序。支持 CHAR(n)、DATETIME(0–6) 和单层 ARRAY&lt;类型&gt;。JSON、ARRAY、BITMAP、HLL 仅用于非 Key 列。</p>
             <datalist id="columnTypes">
               <option v-for="t in types">{{ t }}</option>
             </datalist>
             <div
-              class="bar field"
+              class="bar field" :class="{ aggregate: draft.model === 'AGGREGATE' }"
               v-for="(f, i) in draft.fields"
-              :key="i"
+              :key="f.rowId"
               @dragover.prevent
               @drop.prevent="moveField(i)"
             >
               <span draggable="true" @dragstart="dragIndex = i" @dragend="dragIndex = null" title="拖动排序"
                 >⠿ {{ i + 1 }}</span
               >
-              <button @click="insertField(i, false)">插入</button
-              ><button @click="insertField(i, true)">复制</button>
+              <label class="nullable">{{ $zh(keyLabel) }}
+                <input type="checkbox" :checked="f.isKey" :disabled="f === partitionColumn || (!f.isKey && valueOnly(f.type))"
+                  :aria-label="keyLabel + ' ' + (f.name || i + 1)" @change="toggleKey(f, $event.target.checked)" />
+              </label>
               <label>字段名<input v-model="f.name" :disabled="draft.kind === '修改字段'" /></label
-              ><label>类型<input list="columnTypes" v-model="f.type" /></label>
+              ><label>类型<input :disabled="f === partitionColumn" list="columnTypes" v-model="f.type" @input="changeType(f, $event.target.value)" /></label>
               <label>默认值<input v-model="f.defaultValue" /></label
-              ><label>注释<input v-model="f.comment" /></label>
-              <label v-if="draft.model === 'AGGREGATE' && i >= draft.keys"
+              ><label><span><b class="red">*</b> 字段注释</span><input required maxlength="512" v-model="f.comment" /></label>
+              <label v-if="draft.model === 'AGGREGATE' && !f.isKey"
                 >聚合<select v-model="f.agg">
-                  <option v-for="a in ['SUM', 'MIN', 'MAX', 'REPLACE']">{{ a }}</option>
+                  <option v-for="a in aggregations(f.type)">{{ a }}</option>
                 </select></label
               >
-              <label><input type="checkbox" v-model="f.nullable" />允许空值</label>
-              <button
-                v-if="draft.kind === '建表' && draft.fields.length > 1"
-                @click="draft.fields.splice(i, 1)"
-              >
-                移除
-              </button>
+              <span v-else-if="draft.model === 'AGGREGATE'" class="key-label">Key</span>
+              <label class="nullable">允许空值<input type="checkbox" v-model="f.nullable" :disabled="f === partitionColumn" /></label>
+              <div class="field-actions">
+                <button class="link" @click="insertField(i, false)">插入</button>
+                <button class="link" @click="insertField(i, true)">复制</button>
+                <button class="link red" v-if="draft.fields.length > 1" :disabled="f === partitionColumn" @click="draft.fields.splice(i, 1)">移除</button>
+              </div>
             </div>
             <button v-if="draft.kind === '建表'" @click="draft.fields.push(column())">＋ 添加字段</button>
           </template>
           <label v-if="draft.kind === '重命名字段'">新字段名<input v-model="draft.name" /></label>
-          <div class="bar" v-if="draft.kind === '新增分区'">
-            <label>分区名<input v-model="draft.name" /></label
-            ><label>起始日<input type="date" v-model="draft.start" /></label
-            ><label>结束日（不含）<input type="date" v-model="draft.end" /></label>
-          </div>
           <div class="bar" v-if="draft.kind === '修改属性'">
             <select v-model="draft.property" @change="draft.value = ''">
-              <option v-for="n in properties" :value="n">{{ propertyLabels[n] }} · {{ n }}</option></select
+              <option v-for="n in properties" :value="n">{{ $zh(propertyLabels[n]) }} · {{ n }}</option></select
             ><select v-if="draft.property === 'dynamic_partition.enable'" v-model="draft.value">
               <option value="true">启用</option>
               <option value="false">关闭</option>
@@ -831,12 +906,12 @@ function close() {
               rows="7"
               :placeholder="
                 change.action === 'CREATE'
-                  ? '(dt DATE) DUPLICATE KEY(dt) DISTRIBUTED BY HASH(dt) BUCKETS 1 PROPERTIES (&quot;replication_num&quot;=&quot;1&quot;)'
+                  ? '(dt DATE COMMENT \'日期\') DUPLICATE KEY(dt) COMMENT \'示例表\' DISTRIBUTED BY HASH(dt) BUCKETS 3 PROPERTIES (&quot;replication_num&quot;=&quot;1&quot;)'
                   : 'ADD COLUMN papers BIGINT NULL'
               "
             ></textarea>
           </template>
-          <pre v-if="draft.kind !== '编辑表结构'"
+          <pre v-if="!['编辑表结构', '新建库'].includes(draft.kind)"
             >{{ change.target }} · {{ change.action }} {{ change.clause }}</pre
           >
           <button v-if="draft.kind === '建表'" @click="useSql">转为 DDL 编辑</button>
@@ -854,7 +929,7 @@ function close() {
               </thead>
               <tbody>
                 <tr v-for="c in changes" :class="c.kind">
-                  <td>{{ c.kind }}</td>
+                  <td>{{ $zh(c.kind) }}</td>
                   <td>{{ c.before || '—' }}</td>
                   <td>{{ c.after || '—' }}</td>
                 </tr>
@@ -862,7 +937,8 @@ function close() {
             </table>
           </div>
           <pre>{{ preview.sql }}</pre>
-          <p>目标 Job、数据集及直接引用指标 · {{ preview.dependencies.join('、') || '无' }}</p>
+          <p v-if="draft.kind === '新建库'">确认在当前 Doris 实例创建数据库 {{ change.target }}？<br />建库备注 · {{ change.clause || '无' }}</p>
+          <p v-else>目标 Job、数据集及直接引用指标 · {{ preview.dependencies.join('、') || '无' }}</p>
           <p v-if="preview.blocked" class="red">请先处理关联 Job 或数据集。</p>
           <label v-if="destructive" class="red"
             >删除可能导致数据丢失，输入 {{ change.target }} 确认<input v-model="confirmation"
@@ -898,6 +974,7 @@ fieldset {
   flex-wrap: wrap;
   margin: 12px 0;
 }
+.database-picker { width: 220px; }
 .bar > select,
 .bar > input {
   width: auto;
@@ -939,6 +1016,10 @@ dialog {
   border-radius: 12px;
   color: #1d2939;
 }
+dialog.databaseDialog { width: min(500px, 94vw); }
+.databaseForm, .databaseForm label { display: grid; gap: 8px; }
+.databaseForm { margin-bottom: 20px; }
+.databaseForm span { font-size: 12px; color: #52647b; margin-bottom: 10px; }
 dialog::backdrop {
   background: #15284166;
 }
@@ -947,8 +1028,49 @@ dialog::backdrop {
   padding: 12px;
   border-radius: 8px;
 }
-.field input:not([type='checkbox']) {
-  width: 135px;
+.tm dialog.creating {
+  width: min(1040px, 95vw);
+  max-width: 95vw;
+}
+.creating .bar:first-child { margin-top: 0; }
+.creating .settings, .creating .field {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+}
+.key-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; font-size:13px; margin:12px 0; overflow-wrap:anywhere; }
+.creating .key-summary label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+.key-summary input[type=checkbox] { width:16px; height:16px; min-height:0; margin:0; accent-color:#2455a4; }
+.key-summary span { color:#52647b; }
+.partition-hint { font-size:13px; color:#934310; }
+.creating .half { grid-column: span 2; width: 100%; }
+.creating label { display: grid; gap: 6px; min-width: 0; }
+.creating label input:not([type=checkbox]), .creating label select,
+.creating .half :deep(> button) {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  min-height: 38px;
+}
+.fields-title { border-top: 1px solid #e2e8f0; padding-top: 14px; margin: 18px 0 10px; font-size: 14px; }
+.creating .field {
+  grid-template-columns: 36px 48px 1.2fr 1.2fr 1fr 1.4fr 64px 120px;
+  gap: 10px;
+  margin: 8px 0;
+}
+.creating .field.aggregate { grid-template-columns: 36px 48px 1fr 1.2fr 1fr 1.1fr 160px 64px 120px; }
+.field-actions, .field > span { display: flex; gap: 10px; align-items: center; height: 38px; }
+.field > span[draggable] { cursor: grab; }
+.field-actions button.link { padding: 0; min-width: 0; font-size: 13px; }
+.creating .nullable { justify-items: center; }
+.creating .nullable input[type=checkbox] {
+  width: 16px; height: 16px; min-height: 0; margin: 11px 0; accent-color: #2455a4;
+}
+.creating fieldset > button.primary { float: right; }
+@media (max-width: 960px) {
+  .creating .settings, .creating .field, .creating .field.aggregate { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .field > span[draggable], .field-actions { grid-column: 1 / -1; height: auto; }
 }
 input[type='number'] {
   width: 88px;
@@ -1018,5 +1140,13 @@ dialog.wide {
 .right { margin-left:auto }
 .tm button.link { color:#2455a4; background:transparent; border:0; padding:4px; min-height:0 }
 .tm button.link.red { color:#b42318 }
+.tm :deep([role="alert"]) {
+  color: #b42318;
+  background: #fef3f2;
+  border-left: 3px solid #d92d20;
+  border-radius: 5px;
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+}
 .tm button.link:hover { text-decoration:underline }
 </style>

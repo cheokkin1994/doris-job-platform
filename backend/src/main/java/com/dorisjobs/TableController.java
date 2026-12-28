@@ -27,29 +27,49 @@ public class TableController {
     }
 
     @GetMapping
-    public Map<String,Object> list() {
+    public Map<String,Object> list(@RequestParam(defaultValue="") String database,
+            @RequestParam(defaultValue="") String search, @RequestParam(defaultValue="1") int page) {
         var databases = doris.databases();
+        if (database.isBlank()) return Map.of("databases",databases,"tables",List.of(),"total",0);
+        require(databases.contains(database),"请选择可访问的业务库");
+        String filter = """
+                FROM information_schema.tables t
+                WHERE t.TABLE_SCHEMA=? AND t.ENGINE IN ('Doris','OLAP') AND t.TABLE_TYPE='BASE TABLE'
+                """;
+        var args = new ArrayList<String>();
+        args.add(database);
+        if (!search.isBlank()) {
+            filter += " AND LOCATE(?,LOWER(CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,' ',IFNULL(t.TABLE_COMMENT,''))))>0";
+            args.add(ListPage.term(search));
+        }
+        String window = "SELECT t.TABLE_SCHEMA,t.TABLE_NAME,t.TABLE_COMMENT,t.TABLE_ROWS,t.DATA_LENGTH "
+                + filter + " ORDER BY t.TABLE_NAME" + ListPage.limit(page);
+        var records = doris.metadata("SELECT p.*,o.TABLE_MODEL,o.PARTITION_NUM FROM (" + window + """
+                ) p LEFT JOIN information_schema.table_options o
+                  ON p.TABLE_SCHEMA=o.TABLE_SCHEMA AND p.TABLE_NAME=o.TABLE_NAME
+                ORDER BY p.TABLE_NAME
+                """,args);
+        long total = Long.parseLong(field(doris.metadata("SELECT COUNT(*) AS cnt " + filter,args).getFirst(),"cnt"));
         var jobs = new HashMap<String,Long>();
-        db.query("""
-                SELECT t.db_name,t.table_name,COUNT(DISTINCT t.job_id)
-                FROM target_binding t JOIN target_activation a ON a.target_id=t.target_id
-                GROUP BY t.db_name,t.table_name
-                """, rs -> { jobs.put(rs.getString(1)+"."+rs.getString(2),rs.getLong(3)); });
-        var tables = doris.rows("""
-                SELECT t.TABLE_SCHEMA,t.TABLE_NAME,t.TABLE_COMMENT,t.TABLE_ROWS,t.DATA_LENGTH,
-                       o.TABLE_MODEL,o.PARTITION_NUM
-                FROM information_schema.tables t LEFT JOIN information_schema.table_options o
-                  ON t.TABLE_SCHEMA=o.TABLE_SCHEMA AND t.TABLE_NAME=o.TABLE_NAME
-                WHERE t.ENGINE IN ('Doris','OLAP') AND t.TABLE_TYPE='BASE TABLE'
-                ORDER BY t.TABLE_SCHEMA,t.TABLE_NAME
-                """,true).stream().filter(r -> databases.contains(field(r,"TABLE_SCHEMA")))
+        if (!records.isEmpty()) {
+            var names = new ArrayList<String>();
+            names.add(database);
+            records.forEach(row -> names.add(field(row,"TABLE_NAME")));
+            db.query("""
+                    SELECT t.db_name,t.table_name,COUNT(DISTINCT t.job_id)
+                    FROM target_binding t JOIN target_activation a ON a.target_id=t.target_id
+                    WHERE t.db_name=? AND t.table_name IN (
+                    """ + String.join(",",Collections.nCopies(records.size(),"?")) + ") GROUP BY t.db_name,t.table_name",
+                    rs -> { jobs.put(rs.getString(1)+"."+rs.getString(2),rs.getLong(3)); },names.toArray());
+        }
+        var tables = records.stream()
                 .map(r -> {
                     String name = field(r,"TABLE_SCHEMA")+"."+field(r,"TABLE_NAME");
                     return Map.of("name",name,"comment",field(r,"TABLE_COMMENT"),"model",field(r,"TABLE_MODEL"),
                             "partitions",field(r,"PARTITION_NUM"),"rows",field(r,"TABLE_ROWS"),
                             "bytes",field(r,"DATA_LENGTH"),"jobs",jobs.getOrDefault(name,0L));
                 }).toList();
-        return Map.of("databases",databases,"tables",tables);
+        return Map.of("databases",databases,"tables",tables,"total",total);
     }
 
     private String definition(String target) {
@@ -83,13 +103,24 @@ public class TableController {
 
     @GetMapping("/history")
     public List<Map<String,Object>> history(@RequestParam String target) {
+        return historyRows(target," LIMIT 50");
+    }
+
+    @GetMapping("/history/page")
+    public ListPage<Map<String,Object>> historyPage(@RequestParam String target, @RequestParam int page) {
+        String from = "FROM table_change" + (target.isEmpty() ? "" : " WHERE target_name=?");
+        return new ListPage<>(historyRows(target,ListPage.limit(page)),
+                ListPage.count(db,from,target.isEmpty() ? List.of() : List.of(target)));
+    }
+
+    private List<Map<String,Object>> historyRows(String target,String limit) {
         String query = """
                 SELECT change_id,target_name,actor,ddl_sql,state,detail,created_at,doris_job_id,progress
                 FROM table_change
                 """;
         String filter = target.isEmpty() ? "" : " WHERE target_name=?";
         Object[] args = target.isEmpty() ? new Object[0] : new Object[]{target};
-        return db.query(query+filter+" ORDER BY created_at DESC LIMIT 50", (rs,i) -> {
+        return db.query(query+filter+" ORDER BY created_at DESC,change_id DESC"+limit, (rs,i) -> {
             Map<String,Object> row = new LinkedHashMap<>();
             for (String key : List.of("change_id","target_name","actor","ddl_sql","state","detail","progress"))
                 row.put(key,rs.getString(key));
@@ -131,6 +162,17 @@ public class TableController {
 
     private Plan plan(Change change, String actor, String id) {
         String target = change.target();
+        if ("CREATE_DATABASE".equals(change.action())) {
+            String sql = "CREATE DATABASE " + policy.identifier(target);
+            require(target.length() <= 64, "数据库名称不能超过 64 个字符");
+            require(!Set.of("mysql","information_schema","performance_schema","sys","__internal_schema")
+                    .contains(target.toLowerCase(Locale.ROOT)), "不能创建系统数据库");
+            require(change.clause()!=null && change.clause().length()<=256, "建库备注不能超过 256 个字符");
+            require(doris.rows("SHOW DATABASES",false).stream()
+                    .noneMatch(row -> target.equalsIgnoreCase(field(row,"Database"))),"数据库已存在");
+            String token = id+"."+hash(secret+"|"+id+"|"+actor+"|"+sql+"|"+change.clause());
+            return new Plan(sql,token,List.of(),false,"");
+        }
         String sql = TableDdl.compile(policy,change);
         String before = definition(target);
         boolean creating = sql.startsWith("CREATE");
@@ -171,9 +213,10 @@ public class TableController {
                 """,Integer.class,change.target())==0,"该表有变更执行中，请查看变更记录");
         Long previous = change.changesColumns() ? tracker.beforeSubmit(change.target()) : null;
         db.update("""
-                INSERT INTO table_change(change_id,target_name,actor,ddl_sql,before_ddl,state,previous_job)
-                VALUES(?,?,?,?,?,'SUBMITTING',?)
-                """,id,change.target(),actor,plan.sql(),plan.before(),previous);
+                INSERT INTO table_change(change_id,target_name,actor,ddl_sql,before_ddl,state,previous_job,detail)
+                VALUES(?,?,?,?,?,'SUBMITTING',?,?)
+                """,id,change.target(),actor,plan.sql(),plan.before(),previous,
+                "CREATE_DATABASE".equals(change.action()) ? change.clause() : null);
         try {
             doris.write(plan.sql());
         } catch (RuntimeException ex) {

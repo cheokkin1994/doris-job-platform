@@ -40,6 +40,14 @@ public class JdbcDorisGateway implements DorisGateway, DatasetSource.Reader {
             try (ResultSet rs = s.executeQuery(sql)) { return maps(rs); }
         } catch (SQLException e) { throw new RemoteError(e); }
     }
+    List<Map<String,Object>> metadata(String sql, List<?> params) {
+        try (Connection c = connect(true); PreparedStatement s = c.prepareStatement(sql)) {
+            s.setQueryTimeout(config.queryTimeoutSeconds());
+            for (int i=0; i<params.size(); i++) s.setObject(i+1, params.get(i));
+            try (ResultSet rs = s.executeQuery()) { return maps(rs); }
+        } catch (SQLException e) { throw new RemoteError(e); }
+    }
+
     /** 将 ResultSet 行转换为按返回列名索引的 Map 列表。 */
     private List<Map<String,Object>> maps(ResultSet rs) throws SQLException {
         List<Map<String,Object>> rows = new ArrayList<>();

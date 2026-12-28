@@ -21,11 +21,11 @@ defineExpose({ ask })
   <dialog ref="dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-description" @cancel.prevent="finish(false)">
     <form @submit.prevent="(!options.match || input === options.match) && finish(true)">
       <div class="confirm-heading"><span class="confirm-icon" :class="{ destructive: options.danger }" aria-hidden="true">{{ options.danger ? '!' : '✓' }}</span><button type="button" class="dialog-close" aria-label="关闭确认窗口" @click="finish(false)">×</button></div>
-      <h2 id="confirm-title">{{ options.title }}</h2>
+      <h2 id="confirm-title">{{ $zh(options.title) }}</h2>
       <p class="confirm-name">{{ options.name }}</p>
-      <p id="confirm-description" class="confirm-description">{{ options.description }}</p>
+      <p id="confirm-description" class="confirm-description">{{ $zh(options.description) }}</p>
       <label v-if="options.match" class="confirm-field">输入完整 Job 名称以确认<input v-model="input" autofocus autocomplete="off" :placeholder="options.match" spellcheck="false"></label>
-      <div class="confirm-footer"><button type="button" @click="finish(false)">取消</button><button :class="options.danger ? 'destructive-button' : 'primary'" :disabled="!!options.match && input !== options.match">{{ options.button || '确认' }}</button></div>
+      <div class="confirm-footer"><button type="button" @click="finish(false)">取消</button><button :class="options.danger ? 'destructive-button' : 'primary'" :disabled="!!options.match && input !== options.match">{{ $zh(options.button || '确认') }}</button></div>
     </form>
   </dialog>
 </template>

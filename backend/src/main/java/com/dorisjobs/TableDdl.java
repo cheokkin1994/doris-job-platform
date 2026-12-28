@@ -26,9 +26,17 @@ final class TableDdl {
     }
     private static final String ID = "(?:[A-Za-z_][A-Za-z0-9_]*|`[A-Za-z_][A-Za-z0-9_]*`)";
     private static final String TEXT = "'[^'\\\\;\\r\\n]{0,512}'";
-    private static final String TYPE = "(?:BOOLEAN|TINYINT|SMALLINT|INT|BIGINT|LARGEINT|DATE|DATETIME|FLOAT|DOUBLE|STRING|VARCHAR\\(\\d{1,5}\\)|DECIMAL\\(\\d{1,2}, *\\d{1,2}\\))";
-    private static final String COLUMN = ID+" +"+TYPE+"(?: +(SUM|MIN|MAX|REPLACE|REPLACE_IF_NOT_NULL))?"
-            +"(?: +(?:NOT +)?NULL)?(?: +DEFAULT +"+TEXT+")?(?: +COMMENT +"+TEXT+")?";
+    private static final String SCALAR = "(?:BOOLEAN|TINYINT|SMALLINT|INT|BIGINT|LARGEINT|DATE|DATETIME(?:\\([0-6]\\))?"
+            +"|FLOAT|DOUBLE|STRING|CHAR\\((?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\)"
+            +"|VARCHAR\\(\\d{1,5}\\)|DECIMAL\\(\\d{1,2}, *\\d{1,2}\\))";
+    private static final String TYPE = "(?:"+SCALAR+"(?: +(SUM|MIN|MAX|REPLACE|REPLACE_IF_NOT_NULL))?"
+            +"|(?:JSON|ARRAY *< *"+SCALAR+" *>)(?: +(?:REPLACE|REPLACE_IF_NOT_NULL))?"
+            +"|BITMAP(?: +BITMAP_UNION)?|HLL(?: +HLL_UNION)?)";
+    private static final String COLUMN_BASE = ID+" +"+TYPE
+            +"(?: +(?:NOT +)?NULL)?(?: +DEFAULT +"+TEXT+")?";
+    private static final String COLUMN = COLUMN_BASE+"(?: +COMMENT +"+TEXT+")?";
+    private static final String REQUIRED_COMMENT = " +COMMENT +(?!'(?U:\\s*)')"+TEXT;
+    private static final String DOCUMENTED = COLUMN_BASE+REQUIRED_COMMENT;
     private static final String VALUE = "\"[a-zA-Z0-9_.:+ -]{1,128}\"";
     private static final String PROPERTY = "\"(?:replication_num|compression|dynamic_partition\\.(?:enable|start|end|time_unit|prefix|buckets)|enable_unique_key_merge_on_write)\" *= *"+VALUE;
     private static final String DAY = "'\\d{4}-\\d{2}-\\d{2}'";
@@ -39,8 +47,8 @@ final class TableDdl {
     private static final Pattern COLUMN_CHANGE = Pattern.compile(
             "(?:ADD COLUMN "+COLUMN+"(?: AFTER "+ID+")?|MODIFY COLUMN "+COLUMN+"|DROP COLUMN "+ID+")");
     private static final String IDS = "\\( *"+ID+"(?: *, *"+ID+")* *\\)";
-    private static final Pattern CREATE = Pattern.compile("(?i)\\( *"+COLUMN+"(?: *, *"+COLUMN+"){0,99} *\\)"+
-            " +(?:DUPLICATE|UNIQUE|AGGREGATE) +KEY *"+IDS+"(?: +COMMENT +"+TEXT+")?"+
+    private static final Pattern CREATE = Pattern.compile("(?i)\\( *"+DOCUMENTED+"(?: *, *"+DOCUMENTED+"){0,99} *\\)"+
+            " +(?:DUPLICATE|UNIQUE|AGGREGATE) +KEY *"+IDS+REQUIRED_COMMENT+
             "(?: +(?:AUTO +PARTITION +BY +RANGE *\\(date_trunc\\("+ID+", *'(?:day|month|year)'\\)\\) *\\(\\)|PARTITION +BY +RANGE *\\("+ID+"\\) *\\(\\)))?"+
             " +DISTRIBUTED +BY +HASH *"+IDS+" +BUCKETS +(?:AUTO|[1-9][0-9]{0,3})"+
             " +PROPERTIES *\\( *"+PROPERTY+"(?: *, *"+PROPERTY+"){0,12} *\\)");
@@ -51,7 +59,7 @@ final class TableDdl {
         require(clause.length() < 16000 && !clause.contains(";"), "仅支持单条 DDL 子句");
         return switch (Objects.toString(change.action(),"")) {
             case "CREATE" -> {
-                require(CREATE.matcher(clause).matches(),"请核对字段、键、分桶和表属性，或使用可视化建表模板");
+                require(CREATE.matcher(clause).matches(),"表和每个字段都必须填写非空 COMMENT，请核对字段、键、分桶及表属性");
                 yield "CREATE TABLE "+table+" "+clause;
             }
             case "COPY" -> "CREATE TABLE "+table+" LIKE "+policy.table(clause);

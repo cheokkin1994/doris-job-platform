@@ -45,7 +45,7 @@ defineExpose({ open })
       <h2 id="delete-dataset-title">{{ blockers.length ? '无法删除数据集' : '删除数据集' }}</h2>
       <p><strong>{{ row.name }}</strong> · {{ row.code }}</p>
       <p>关联表 {{ row.source }}</p>
-      <p v-if="error" class="alert error" role="alert">{{ error }}</p>
+      <p v-if="error" class="alert error" role="alert">{{ $zh(error) }}</p>
       <p v-else-if="busy" role="status">正在处理…</p>
       <template v-else-if="blockers.length">
         <p>请先解除以下指标的引用。</p>
