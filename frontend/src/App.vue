@@ -2,18 +2,18 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, loadSession, requestKey } from './api'
 import MetricDraftManager from './metrics/MetricDraftManager.vue'
-import TableManager from './components/TableManager.vue'
+import TableManager from './tables/TableManager.vue'
 import DatasetManager from './metrics/DatasetManager.vue'
 import DomainManager from './metrics/DomainManager.vue'
 import MetricCenter from './metrics/MetricCenter.vue'
-import PlatformShell from './components/PlatformShell.vue'
-import RemoteJobSelect from './components/RemoteJobSelect.vue'
-import PageControls from './components/PageControls.vue'
-import ConfirmDialog from './components/ConfirmDialog.vue'
-import ResultTable from './components/ResultTable.vue'
-import SqlWorkspace from './components/SqlWorkspace.vue'
-import DailyOverview from './components/DailyOverview.vue'
-import BackfillWorkspace from './components/BackfillWorkspace.vue'
+import PlatformShell from './layouts/PlatformShell.vue'
+import RemoteJobSelect from './job/RemoteJobSelect.vue'
+import PageControls from './shared/PageControls.vue'
+import ConfirmDialog from './shared/ConfirmDialog.vue'
+import ResultTable from './shared/ResultTable.vue'
+import SqlWorkspace from './sql/SqlWorkspace.vue'
+import DailyOverview from './overview/DailyOverview.vue'
+import BackfillWorkspace from './backfill/BackfillWorkspace.vue'
 import { platformTime, matchesRange, newestFirst } from './time'
 
 // Explicit API acceptance mode uses the isolated demo database, never browser samples.
@@ -196,7 +196,11 @@ async function refresh(reload = false) {
       await api('/browse/reload-tasks',{method:'POST',body:ids});result=await api('/browse/records?'+params)
     }
     if(generation!==browseGeneration||disposed)return
-    const previous=new Map(operations.value.map(o=>[o.id,o]));operations.value=result.items.map(o=>({id:String(o.id),type:o.type,jobId:o.job_id,name:o.name,target:o.target,version:o.version,status:o.status,createdAt:o.created_at,error:o.error,tags:typeof o.tags==='string'?JSON.parse(o.tags||'[]'):o.tags||[],payload:{publishNote:o.note},loaded:false})).map(o=>previous.get(o.id)?.loaded ? {...previous.get(o.id),status:o.status,error:o.error} : o)
+    const previous=new Map(operations.value.map(o=>[o.id,o]));operations.value=result.items.map(o=>({id:String(o.id),type:o.type,jobId:o.job_id,name:o.name,target:o.target,version:o.version,status:o.status,createdAt:o.created_at,error:o.error,tags:typeof o.tags==='string'?JSON.parse(o.tags||'[]'):o.tags||[],payload:{publishNote:o.note},loaded:false})).map(o=>{
+      // Keep in-flight detail requests attached to the row across list refreshes.
+      const row = previous.get(o.id)
+      return row?.loaded || row?.loading ? Object.assign(row, { status: o.status, error: o.error }) : o
+    })
     tasks.value=[]
   }
   if(result)paging.total=result.total

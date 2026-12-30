@@ -1,6 +1,6 @@
 <script setup>
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { fieldLabel } from './fieldLabel.js'
 import { partitionModes as partitions } from './dates.js'
 import { codeError, codeHint } from './codeFormat'

@@ -1,6 +1,6 @@
 <script setup>
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { codeError, codeHint } from './codeFormat'
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'

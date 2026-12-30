@@ -59,7 +59,7 @@ mvn -f backend/pom.xml -Dtest=OperationFailureTest test
 
 写请求携带 `/api/session` 返回的 CSRF header/token。发布、管理与回填提交须提供 `requestKey`，同一请求重发应复用原 key。查询结果和回填预览保留 10 分钟，大结果集不持久化。
 
-prod 启动时由 Flyway 执行 `src/main/resources/db/migration` 中的版本脚本，已有库请阅读 [MySQL 升級指南](../docs/MySQL升級指南.md)。`src/main/resources/demo-schema.sql` 仅为 H2 演示建表，不是 MySQL 升级脚本。
+prod 启动时由 Flyway 执行 `platform-web/src/main/resources/db/migration` 中的版本脚本，已有库请阅读 [MySQL 升級指南](../docs/MySQL升級指南.md)。`platform-web/src/main/resources/demo-schema.sql` 仅为 H2 演示建表，不是 MySQL 升级脚本。
 
 ## 回填请求
 

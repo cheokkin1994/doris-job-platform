@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { usePage } from '../usePage'
 import { api, requestKey } from '../api'
 import { partitionModes } from './dates'

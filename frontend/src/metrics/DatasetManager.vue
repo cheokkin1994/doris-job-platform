@@ -1,6 +1,6 @@
 <script setup>
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { api } from '../api'
 import DatasetDelete from './DatasetDelete.vue'

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dailyRows, gaps } from '../src/components/partitionDays.js'
+import { dailyRows, gaps } from '../src/tables/partitionDays.js'
 
 const part = (a,b) => ({ PartitionKey:'dt', Range:'[types: [DATEV2]; keys: ['+a+']; ..types: [DATEV2]; keys: ['+b+']; )' })
 test('date gaps use physical ranges, including leap day and optional outer bounds', () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { editableColumn, fieldChanges } from '../src/components/tableColumns.js'
+import { editableColumn, fieldChanges } from '../src/tables/tableColumns.js'
 
 test('only edited fields appear in a mixed change preview', () => {
   const base = { type: 'int(11)', nullable: 'YES', defaultValue: '', comment: '' }
@@ -21,7 +21,7 @@ test('only edited fields appear in a mixed change preview', () => {
 })
 
 test('complex value columns retain their aggregation when edited', async () => {
-  const { syncAggregation, valueOnly } = await import('../src/components/tableColumns.js')
+  const { syncAggregation, valueOnly } = await import('../src/tables/tableColumns.js')
   const field = { type: 'bitmap', agg: 'SUM' }
   for (const [type,agg] of [['bitmap','BITMAP_UNION'],['HLL','HLL_UNION'],['JSON','REPLACE'],['ARRAY<INT>','REPLACE']]) {
     field.type = type

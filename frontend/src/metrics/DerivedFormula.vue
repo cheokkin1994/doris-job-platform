@@ -2,7 +2,7 @@
 import { computed, ref, watch, onMounted } from 'vue'
 import { api } from '../api'
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 const props = defineProps({ id: String })
 const formula = defineModel()
 const dimensions = defineModel('dimensions')
