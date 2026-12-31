@@ -34,6 +34,14 @@ class MasterSchemaAdoptionTest {
             upgrade.migrate(flyway);
             upgrade.migrate(flyway);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
+            for (String view : List.of("tables", "columns")) {
+                try (var rs = s.executeQuery("SELECT COUNT(*) FROM information_schema." + view
+                        + " WHERE table_schema='public' AND table_name <> 'flyway_schema_history'"
+                        + " AND (remarks IS NULL OR remarks = '')")) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getInt(1)).as(view).isZero();
+                }
+            }
             try(var rs=s.executeQuery("SELECT version,type,success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank")){
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getString(1)).isEqualTo("1");
@@ -41,6 +49,15 @@ class MasterSchemaAdoptionTest {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getString(1)).isEqualTo("2");
                 assertThat(rs.getString(2)).isEqualTo("SQL");
+                assertThat(rs.getBoolean(3)).isTrue();
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).isEqualTo("3");
+                assertThat(rs.getBoolean(3)).isTrue();
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).isEqualTo("4");
+                assertThat(rs.getBoolean(3)).isTrue();
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).isEqualTo("5");
                 assertThat(rs.getBoolean(3)).isTrue();
                 assertThat(rs.next()).isFalse();
             }

@@ -38,8 +38,8 @@ function change(partition) {
         :value="choice?.partition || (trial ? '' : '最新分区')"
         @change="change($event.target.value)"
       >
-        <option v-if="trial" value="">沿用指标：{{ partitionLabel(inherited) }}</option>
-        <option v-for="label in partitionModes" :key="label">{{ label }}</option>
+        <option v-if="trial" value="">沿用指标：{{ $zh(partitionLabel(inherited)) }}</option>
+        <option v-for="label in partitionModes" :key="label" :value="label">{{ $zh(label) }}</option>
       </select>
     </label>
     <label v-if="choice?.partition === '指定分区'"

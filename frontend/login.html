@@ -1,13 +1,60 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" href="/must.png"><title>登录 · MUST 數據開發平台</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 15% 10%,#eaf1fb,transparent 50%),#f5f7fa;color:#1d2939;font:14px Inter,"PingFang SC","Microsoft YaHei",sans-serif}.card{width:100%;max-width:410px;border:1px solid #e2e8f0;border-radius:12px;padding:36px;background:#fff;box-shadow:0 18px 65px #29255e0c}.brand{display:flex;align-items:center;gap:12px;margin-bottom:32px}.logo{width:44px;height:44px;object-fit:contain}.brand strong{font:bold 21px Arial;letter-spacing:1px;color:#17365d}.brand small{display:block;margin-top:2px;font-size:13px;font-weight:600;color:#17365d;letter-spacing:1px}h1{font-size:23px;margin:0 0 10px}p{color:#667085;font-size:13px;line-height:1.7;margin:0 0 28px}label{display:block;font-size:12px;color:#475569;margin-top:20px}input{width:100%;margin-top:9px;padding:12px;border:1px solid #d4dce8;border-radius:9px;font:inherit;color:#1d2939;background:#ffffff;min-height:44px}input:focus-visible,button:focus-visible{outline:3px solid #a1bfea;outline-offset:2px}.password{position:relative}.password input{padding-right:60px}.reveal{position:absolute;right:8px;top:17px;border:0;background:transparent;color:#2455a4;cursor:pointer;font:inherit;font-size:12px;padding:7px}.submit{width:100%;border:0;border-radius:9px;background:#2455a4;color:white;font:inherit;font-weight:600;padding:13px;margin-top:28px;cursor:pointer}.submit:hover{background:#173f80}.submit:disabled{opacity:.5;cursor:wait}.error{color:#ae354d;background:#fff0f3;padding:11px 13px;border-radius:8px;font-size:12px;margin-top:18px;line-height:1.7}
-</style></head><body><main class="card"><div class="brand"><img class="logo" src="/must.png" alt="MUST 校徽"><div><strong>MUST</strong><small>數據開發平台</small></div></div><h1>登录管理平台</h1><p>使用研发账号登录，继续管理任务与数据。</p><form method="post" action="/login"><input id="csrf" type="hidden"><label>账号<input name="username" autocomplete="username" placeholder="请输入账号" required autofocus></label><label>密码<div class="password"><input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required><button class="reveal" id="reveal" type="button" aria-label="显示密码" aria-pressed="false">显示</button></div></label><div id="error" class="error" role="alert" hidden></div><button id="submit" class="submit" disabled>登录</button></form></main><script>
-const error=document.querySelector('#error'),submit=document.querySelector('#submit');
-if(new URLSearchParams(location.search).has('error')){error.hidden=false;error.textContent='账号或密码不正确，请重新输入。'}
-// 切换密码显示状态，仅修改当前输入框的展示方式。
-document.querySelector('#reveal').addEventListener('click',e=>{const input=document.querySelector('#password');const show=input.type==='password';input.type=show?'text':'password';e.currentTarget.textContent=show?'隐藏':'显示';e.currentTarget.setAttribute('aria-label',show?'隐藏密码':'显示密码');e.currentTarget.setAttribute('aria-pressed',String(show));});
-// 先取得登录 CSRF 凭证；准备成功后才允许提交账号密码。
-fetch('/api/login-csrf',{credentials:'same-origin'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{const field=document.querySelector('#csrf');field.name=data.parameter;field.value=data.token;submit.disabled=false;}).catch(()=>{error.hidden=false;error.textContent='暂时无法连接服务，请刷新页面重试。'});
-// 提交期间禁用按钮，避免重复提交登录表单。
-document.querySelector('form').addEventListener('submit',()=>{submit.disabled=true;submit.textContent='正在登录…';});
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" href="/must.png"><title>登录 · MUST 数据开发平台</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:60px 24px;background:radial-gradient(ellipse at 15% 10%,#eaf1fb,transparent 50%),#f5f7fa;color:#1d2939;font:14px Inter,"PingFang SC","Microsoft YaHei",sans-serif}.card{width:100%;max-width:410px;border:1px solid #e2e8f0;border-radius:12px;padding:36px;background:#fff;box-shadow:0 18px 65px #29255e0c}.brand{display:flex;align-items:center;gap:12px;margin-bottom:32px}.logo{width:44px;height:44px;object-fit:contain}.brand strong{font:bold 21px Arial;letter-spacing:1px;color:#17365d}.brand small{display:block;margin-top:2px;font-size:13px;font-weight:600;color:#17365d;letter-spacing:1px}h1{font-size:23px;margin:0 0 10px}p{color:#667085;font-size:13px;line-height:1.7;margin:0 0 28px}label{display:block;font-size:12px;color:#475569;margin-top:20px}input{width:100%;margin-top:9px;padding:12px;border:1px solid #d4dce8;border-radius:9px;font:inherit;color:#1d2939;background:#ffffff;min-height:44px}input:focus-visible,button:focus-visible{outline:3px solid #a1bfea;outline-offset:2px}.password{position:relative}.password input{padding-right:60px}.reveal{position:absolute;right:8px;top:17px;border:0;background:transparent;color:#2455a4;cursor:pointer;font:inherit;font-size:12px;padding:7px}.submit{width:100%;border:0;border-radius:9px;background:#2455a4;color:white;font:inherit;font-weight:600;padding:13px;margin-top:28px;cursor:pointer}.submit:hover{background:#173f80}.submit:disabled{opacity:.5;cursor:wait}.error{color:#ae354d;background:#fff0f3;padding:11px 13px;border-radius:8px;font-size:12px;margin-top:18px;line-height:1.7}
+.language{position:absolute;top:16px;right:clamp(12px,3vw,32px);border:1px solid #d5dfef;border-radius:5px;background:#fff;color:#2455a4;padding:6px 9px;cursor:pointer}.language:hover{background:#eaf1fb}
+@media(max-width:380px){.card{padding:22px}.brand{gap:8px}}
+</style></head><body><button class="language" id="language" type="button">繁體</button><main class="card"><div class="brand"><img class="logo" src="/must.png" alt="MUST 校徽"><div><strong>MUST</strong><small>数据开发平台</small></div></div><h1>登录管理平台</h1><p>使用研发账号登录，继续管理任务与数据。</p><form method="post" action="/login"><input id="csrf" type="hidden"><label><span id="account-label">账号</span><input name="username" autocomplete="username" placeholder="请输入账号" required autofocus></label><label><span id="password-label">密码</span><div class="password"><input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required><button class="reveal" id="reveal" type="button" aria-label="显示密码" aria-pressed="false">显示</button></div></label><div id="error" class="error" role="alert" hidden></div><button id="submit" class="submit" disabled>登录</button></form></main><script>
+// 登录前仅有本页可用，切换文字时保留表单、CSRF 和密码可见状态。
+const el = selector => document.querySelector(selector)
+const key = 'must.ui.language'
+let traditional = false, submitting = false
+let failure = new URLSearchParams(location.search).has('error') ? 'credentials' : ''
+try { traditional = localStorage.getItem(key) === 'zh-Hant' } catch {}
+function render() {
+  const text = (simplified, alternate) => traditional ? alternate : simplified
+  document.documentElement.lang = text('zh-CN', 'zh-Hant')
+  document.title = text('登录 · MUST 数据开发平台', '登入 · MUST 數據開發平台')
+  el('#language').textContent = text('繁體', '简体')
+  el('#language').setAttribute('aria-label', text('切換到繁體中文', '切换到简体中文'))
+  el('.brand small').textContent = text('数据开发平台', '數據開發平台')
+  el('h1').textContent = text('登录管理平台', '登入管理平台')
+  el('p').textContent = text('使用研发账号登录，继续管理任务与数据。', '使用研發帳號登入，繼續管理任務與數據。')
+  el('#account-label').textContent = text('账号', '帳號')
+  el('#password-label').textContent = text('密码', '密碼')
+  el('[name=username]').placeholder = text('请输入账号', '請輸入帳號')
+  el('#password').placeholder = text('请输入密码', '請輸入密碼')
+  const shown = el('#password').type === 'text'
+  el('#reveal').textContent = shown ? text('隐藏','隱藏') : text('显示','顯示')
+  el('#reveal').setAttribute('aria-label', el('#reveal').textContent + text('密码','密碼'))
+  el('#reveal').setAttribute('aria-pressed', String(shown))
+  el('#submit').textContent = submitting ? text('正在登录…','正在登入…') : text('登录','登入')
+  el('#error').hidden = !failure
+  el('#error').textContent = failure === 'credentials'
+    ? text('账号或密码不正确，请重新输入。','帳號或密碼不正確，請重新輸入。')
+    : failure ? text('暂时无法连接服务，请刷新页面重试。','暫時無法連接服務，請刷新頁面重試。') : ''
+}
+render()
+el('#language').addEventListener('click', () => {
+  traditional = !traditional
+  try { localStorage.setItem(key, traditional ? 'zh-Hant' : 'zh-Hans') } catch {}
+  render()
+})
+el('#reveal').addEventListener('click', () => {
+  const input = el('#password')
+  input.type = input.type === 'password' ? 'text' : 'password'
+  render()
+})
+fetch('/api/login-csrf', {credentials:'same-origin'}).then(r => {
+  if (!r.ok) throw Error()
+  return r.json()
+}).then(data => {
+  el('#csrf').name = data.parameter
+  el('#csrf').value = data.token
+  el('#submit').disabled = false
+}).catch(() => { failure = 'network'; render() })
+el('form').addEventListener('submit', () => {
+  submitting = true
+  el('#submit').disabled = true
+  render()
+})
 </script></body></html>

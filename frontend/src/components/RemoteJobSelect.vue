@@ -78,7 +78,7 @@ watch(() => props.modelValue, value => {
       </div>
       <div class="results" ref="list">
         <p v-if="loading" role="status">正在搜索…</p>
-        <p v-else-if="error" class="error">{{ error }}</p>
+        <p v-else-if="error" class="error">{{ $zh(error) }}</p>
         <p v-else-if="!choices.length">没有匹配的任务</p>
         <button v-else v-for="job in choices" :key="job.id" :aria-pressed="String(job.id) === modelValue"
           @click="choose(job)">

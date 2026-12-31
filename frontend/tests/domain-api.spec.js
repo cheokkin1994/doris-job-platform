@@ -40,3 +40,34 @@ test('domain configuration persists through the API', async ({ page }) => {
   await page.getByLabel('主题域状态').selectOption({label:'启用'})
   await expect(row).toHaveCount(0)
 })
+
+test('domain search resets the page and the home page avoids loading Doris columns', async ({page}) => {
+  test.skip(process.env.DOMAIN_H2_TEST !== '1', 'Requires isolated demo H2')
+  const session = await (await page.request.get('/api/session')).json()
+  expect(session.mode).toBe('demo')
+  const calls = []
+  page.on('request', request => calls.push(new URL(request.url()).pathname))
+  for (let i=0; i<21; i++) {
+    const result = await page.request.post('/api/metric-domains', {
+      headers: { [session.csrfHeader]: session.csrfToken },
+      data: {name:'分页验收'+i, code:'PAGE_'+i, dept:'科研处', owner:'李', desc:'', enabled:true},
+    })
+    expect(result.ok(), await result.text()).toBeTruthy()
+  }
+  await page.goto('/?metadata=api')
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  await click('指标中心')
+  await click('主题域管理')
+  const search = page.getByLabel('搜索主题域')
+  await search.fill('分页验收')
+  const rows = page.locator('.gridcard tbody tr')
+  await expect(rows).toHaveCount(20)
+  await click('下一页')
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText(['分页验收20'])
+  await search.fill('PAGE_0')
+  await expect(rows).toContainText(['分页验收0'])
+  expect(calls).not.toContain('/api/tables')
+  expect(calls).not.toContain('/api/metrics/catalog')
+  expect(calls).not.toContain('/api/datasets')
+})

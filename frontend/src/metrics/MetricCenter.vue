@@ -486,9 +486,9 @@ function remove(r) {
   <section v-else class="mc">
     <div class="hero">
       <div>
-        <button v-if="screen !== 'list'" class="link" @click="go('list')">‹ 返回{{ title }}</button>
-        <h1>{{ heading }} <small>本地演示</small></h1>
-        <p v-if="screen === 'list'">{{ summary[view] }}</p>
+        <button v-if="screen !== 'list'" class="link" @click="go('list')">‹ 返回{{ $zh(title) }}</button>
+        <h1>{{ $zh(heading) }} <small>本地演示</small></h1>
+        <p v-if="screen === 'list'">{{ $zh(summary[view]) }}</p>
         <p v-else-if="['trial', 'detail', 'history'].includes(screen)">{{ edit.name }}　{{ edit.code }}</p>
       </div>
       <div class="actions" v-if="screen === 'list'">
@@ -498,8 +498,8 @@ function remove(r) {
         <button v-if="view === 'datasets'" class="primary" @click="openSet()">＋ 登记数据集</button>
       </div>
     </div>
-    <div v-if="message" class="alert" role="status">{{ message }}</div>
-    <div v-if="error" class="alert error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
+    <div v-if="message" class="alert" role="status">{{ $zh(message) }}</div>
+    <div v-if="error" class="alert error" role="alert">{{ $zh(error) }}<button @click="error = ''">×</button></div>
 
     <template v-if="screen === 'list'">
       <div v-if="catalog || view === 'metrics'" :class="{ directory: catalog }">
@@ -526,7 +526,7 @@ function remove(r) {
               </select>
               <select v-model="status" aria-label="状态筛选">
                 <option value="">全部状态</option>
-                <option v-for="s in ['已发布', '草稿', '有草稿', '已下线']">{{ s }}</option>
+                <option v-for="s in ['已发布', '草稿', '有草稿', '已下线']" :value="s">{{ $zh(s) }}</option>
               </select>
             </template>
             <span class="hint">共 {{ filtered.length }} 个指标</span>
@@ -615,7 +615,7 @@ function remove(r) {
                       draft: healthByCode[d.code] === '结构有变更',
                       error: !['正常', '结构有变更'].includes(healthByCode[d.code]),
                     }"
-                    >{{ healthByCode[d.code] }}</span
+                    >{{ $zh(healthByCode[d.code]) }}</span
                   >
                 </td>
                 <td>
@@ -673,7 +673,7 @@ function remove(r) {
                 <th>显示名称</th>
                 <th>类型</th>
                 <th v-for="(label, key) in fieldUses" :key="key">
-                  <div>{{ label }}</div>
+                  <div>{{ $zh(label) }}</div>
                   <SelectionActions
                     :label="label"
                     :count="set.fields.filter((field) => field[key]).length"
@@ -717,7 +717,7 @@ function remove(r) {
             "
           >
             {{ [r.draft, latest(r)].find((m) => m?.dataset === set.code).name }}</button
-          >{{ state(r) }}
+          >{{ $zh(state(r)) }}
         </div>
       </template>
       <p class="empty" v-else>暂无引用指标</p>
@@ -726,7 +726,7 @@ function remove(r) {
     <template v-if="screen === 'editor'">
       <div class="panel pad">
         <h2>基本信息</h2>
-        <p id="metric-code-hint" class="hint">指标编码全局唯一。{{ codeHint }}建议使用主题域前缀，可省略。</p>
+        <p id="metric-code-hint" class="hint">指标编码全局唯一。{{ $zh(codeHint) }}建议使用主题域前缀，可省略。</p>
         <div class="fields spaced code-fields">
           <label>指标名称<input v-model.trim="edit.name" placeholder="主题域内唯一" /></label>
           <label
@@ -758,7 +758,7 @@ function remove(r) {
           </select>
           <button :disabled="!selection" @click="insertReference">插入指标</button>
           <button v-for="(sql, label) in operators" :key="label" @click="insertFormula(sql)">
-            {{ label }}
+            {{ $zh(label) }}
           </button>
           <button v-for="fn in functions" :key="fn.name" :title="fn.hint" @click="insertFormula('', fn)">
             {{ fn.name }}
@@ -775,7 +775,7 @@ function remove(r) {
         </label>
         <p class="hint">自动跟随最新发布版本。建议用 NULLIF 处理分母为零的情况。</p>
         <button class="link" @click="edit.derived = sampleRatio">填入人均论文篇数范例</button>
-        <p v-if="analysis.error" class="hint">{{ analysis.error }}</p>
+        <p v-if="analysis.error" class="hint">{{ $zh(analysis.error) }}</p>
         <div v-else>
           <h3>上游依赖</h3>
           <p v-for="v in analysis.versions">{{ v.name }}　{{ v.code }}　V{{ v.version }}</p>
@@ -817,7 +817,7 @@ function remove(r) {
             <h2>计算规则</h2>
             <div class="switcher">
               <button v-for="(s, i) in modes" :class="{ on: i === edit.mode }" @click="edit.mode = i">
-                {{ s }}
+                {{ $zh(s) }}
               </button>
             </div>
           </div>
@@ -912,7 +912,7 @@ function remove(r) {
               备注: edit.remarks,
             }"
           >
-            <small>{{ k }}</small
+            <small>{{ $zh(k) }}</small
             >{{ val || '—' }}
           </div>
         </div>
@@ -920,11 +920,11 @@ function remove(r) {
           <h3>衍生公式</h3>
           <pre>{{ edit.derived }}</pre>
           <h3>当前上游 · 自动跟随最新发布版</h3>
-          <p v-if="analysis.error">{{ analysis.error }}</p>
+          <p v-if="analysis.error">{{ $zh(analysis.error) }}</p>
           <p v-for="v in analysis.versions">{{ v.name }}　V{{ v.version }}　{{ v.code }}</p>
         </div>
         <template v-else>
-          <h3>{{ modes[edit.mode] }}</h3>
+          <h3>{{ $zh(modes[edit.mode]) }}</h3>
           <pre>{{ formula(edit) }}</pre>
           <h3>固定过滤条件</h3>
           <pre>{{ condition(edit.fixed, ds) || '无限制' }}</pre>
@@ -962,7 +962,7 @@ function remove(r) {
         <p>{{ edit.definition }}</p>
         <template v-if="derived">
           <pre>{{ edit.derived }}</pre>
-          <p v-if="analysis.error">{{ analysis.error }}</p>
+          <p v-if="analysis.error">{{ $zh(analysis.error) }}</p>
           <div v-for="(m, i) in analysis.leaves" :key="m.code" class="source spaced">
             <b>{{ m.name }} · V{{ analysis.versions.find((v) => v.code === m.code).version }}</b>
             <span>{{ m.snapshot.source }}</span>
@@ -1008,7 +1008,7 @@ function remove(r) {
           </div>
           <div class="logic">
             <div>
-              <h3>{{ modes[edit.mode] }}</h3>
+              <h3>{{ $zh(modes[edit.mode]) }}</h3>
               <pre>{{ formula(edit) }}</pre>
             </div>
             <div>

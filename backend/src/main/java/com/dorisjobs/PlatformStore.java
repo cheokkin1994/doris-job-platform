@@ -80,17 +80,35 @@ public class PlatformStore {
     }
 
     public List<TagInfo> tagInfo() {
+        return tagInfo("tag_definition t");
+    }
+
+    public ListPage<TagInfo> tagPage(int page, String search, TagScope scope) {
+        var args = new ArrayList<Object>();
+        String from = " FROM tag_definition WHERE 1=1";
+        if (scope != null) {
+            from += " AND tag_scope=?";
+            args.add(scope.name());
+        }
+        if (!search.isBlank()) {
+            from += " AND LOCATE(?,LOWER(tag_name))>0";
+            args.add(ListPage.term(search));
+        }
+        String window = "(SELECT *" + from + " ORDER BY tag_name,tag_id" + ListPage.limit(page) + ") t";
+        return new ListPage<>(tagInfo(window,args.toArray()),ListPage.count(db,from,args));
+    }
+
+    private List<TagInfo> tagInfo(String window, Object... args) {
         return db.query("""
                 SELECT t.*,
                     (SELECT COUNT(*) FROM job_tag j WHERE j.tag_id=t.tag_id) job_count,
                     (SELECT COUNT(DISTINCT m.metric_id) FROM
                         (SELECT metric_id,tag_id FROM metric_tag UNION ALL SELECT metric_id,tag_id FROM metric_live_tag) m
                         WHERE m.tag_id=t.tag_id) metric_count
-                FROM tag_definition t ORDER BY t.tag_name
-                """,(r,i)->{
+                FROM """ + " " + window + " ORDER BY t.tag_name,t.tag_id",(r,i)->{
             Tag tag=readTag(r);
             return new TagInfo(tag.id(),tag.name(),tag.enabled(),tag.scope(),r.getLong("job_count"),r.getLong("metric_count"));
-        });
+        },args);
     }
 
     public Tag saveTag(String id,String name,boolean enabled) { return saveTag(id,name,enabled,null); }

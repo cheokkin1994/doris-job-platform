@@ -34,12 +34,20 @@ public class JdbcDorisGateway implements DorisGateway, DatasetSource.Reader {
         return connection;
     }
     /** 执行受超时和行数限制的查询，统一包装 Doris SQL 异常。 */
-    private List<Map<String,Object>> rows(String sql, boolean read) {
+    List<Map<String,Object>> rows(String sql, boolean read) {
         try (Connection c = connect(read); Statement s = c.createStatement()) {
             s.setQueryTimeout(config.queryTimeoutSeconds()); s.setMaxRows(10000);
             try (ResultSet rs = s.executeQuery(sql)) { return maps(rs); }
         } catch (SQLException e) { throw new RemoteError(e); }
     }
+    List<Map<String,Object>> metadata(String sql, List<?> params) {
+        try (Connection c = connect(true); PreparedStatement s = c.prepareStatement(sql)) {
+            s.setQueryTimeout(config.queryTimeoutSeconds());
+            for (int i=0; i<params.size(); i++) s.setObject(i+1, params.get(i));
+            try (ResultSet rs = s.executeQuery()) { return maps(rs); }
+        } catch (SQLException e) { throw new RemoteError(e); }
+    }
+
     /** 将 ResultSet 行转换为按返回列名索引的 Map 列表。 */
     private List<Map<String,Object>> maps(ResultSet rs) throws SQLException {
         List<Map<String,Object>> rows = new ArrayList<>();

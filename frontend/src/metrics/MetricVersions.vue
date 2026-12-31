@@ -1,13 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { requestKey } from '../api'
+import { computed, ref, onMounted } from 'vue'
+import PageControls from '../components/PageControls.vue'
+import { usePage } from '../usePage'
+import { api, requestKey } from '../api'
 import { partitionModes } from './dates'
 
 const props = defineProps({
   row: Object,
   action: String,
   versions: Array,
-  events: Array,
   impact: Object,
   catalog: Array,
   domains: Array,
@@ -19,30 +20,66 @@ const note = ref(''),
   verified = ref(false),
   confirmed = ref(false)
 const key = requestKey()
-const selected = ref(0),
-  baseline = ref(props.versions.length > 1 ? 1 : -1)
 const history = props.action === 'versions'
+const path = '/metrics/' + props.row.id
+const error = ref('')
+const selected = ref(props.versions[0]), baseline = ref(props.versions[1])
+const live = ref(props.catalog)
+const switching = ref(false)
+const { items: summaries, page, total, load } = usePage(path + '/versions/page', () => ({}), error)
+const { items: events, page: eventPage, total: eventTotal, load: loadEvents } = usePage(path + '/events/page', () => ({}), error)
+onMounted(() => {
+  if (history) { load(); loadEvents() }
+})
+const options = computed(() => {
+  const rows = new Map(summaries.value.map(v => [v.version, v]))
+  for (const data of [selected.value, baseline.value]) {
+    if (!data) continue
+    const version = data.snapshot.publishedVersion
+    rows.set(version, { version, actor: data.actor })
+  }
+  return [...rows.values()].sort((a,b) => b.version - a.version)
+})
+async function switchVersion(event, compare) {
+  const slot = compare ? baseline : selected
+  const number = Number(event.target.value)
+  event.target.value = slot.value?.snapshot.publishedVersion || 0
+  switching.value = true
+  error.value = ''
+  try {
+    const data = number ? await api(path + '/versions/' + number) : null
+    if (!compare) {
+      const ids = Object.keys(data.context?.upstream || {})
+      live.value = ids.length ? await api('/metrics/catalog/dependencies', { method: 'POST', body: { ids, codes: [] } }) : []
+    }
+    slot.value = data
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    switching.value = false
+  }
+}
 const publishing = props.action === 'publish'
 const disabling = props.action === 'disable'
 const current = computed(() =>
-  history ? props.versions[selected.value].snapshot : props.impact?.candidate || props.row
+  history ? selected.value.snapshot : props.impact?.candidate || props.row
 )
 const previous = computed(() =>
-  history ? props.versions[baseline.value]?.snapshot : publishing && props.versions[0]?.snapshot
+  history ? baseline.value?.snapshot : publishing && props.versions[0]?.snapshot
 )
 const blocked = computed(() => disabling && props.impact.affected.some((a) => !a.draft))
-const context = computed(() => (history ? props.versions[selected.value].context : null))
+const context = computed(() => (history ? selected.value.context : null))
 const upstreamRows = computed(() => {
   const direct = new Map(Object.entries(current.value.config.bindings || {}).map(([code,id]) => [id,code]))
   const snapshots = context.value?.upstream || {}
-  const live = new Map(props.catalog.map(d => [d.id, d]))
+  const currentById = new Map(live.value.map(d => [d.id, d]))
   return [...new Set([...direct.keys(), ...Object.keys(snapshots)])].map(id => ({
     id,
     direct: direct.has(id),
     code: snapshots[id]?.code || direct.get(id),
-    name: snapshots[id]?.name || live.get(id)?.name || '—',
+    name: snapshots[id]?.name || currentById.get(id)?.name || '—',
     version: snapshots[id]?.version,
-    live: live.get(id),
+    live: currentById.get(id),
   }))
 })
 const impacts = computed(() => {
@@ -88,7 +125,7 @@ function details(row, meta) {
     验算筛选: c.trialFields?.join('、') ?? '沿用数据集',
   }
 }
-const before = computed(() => details(previous.value, props.versions[history ? baseline.value : 0]?.context))
+const before = computed(() => details(previous.value, (history ? baseline.value : selected.value)?.context))
 const after = computed(() => details(current.value, context.value))
 const title = { publish: '发布确认', disable: '停用确认', versions: '版本记录', detail: '指标详情' }
 </script>
@@ -96,29 +133,31 @@ const title = { publish: '发布确认', disable: '停用确认', versions: '版
   <div class="panel pad versions">
     <div class="bar">
       <h2>
-        {{ title[action] }} · {{ current.name }} <span class="pill">V{{ current.publishedVersion }}</span>
+        {{ $zh(title[action]) }} · {{ current.name }} <span class="pill">V{{ current.publishedVersion }}</span>
       </h2>
       <button @click="$emit('close')">{{ impact ? '取消' : '返回列表' }}</button>
     </div>
+    <p v-if="error" class="error">{{ $zh(error) }}</p>
+    <PageControls v-if="total > 20" :page="page" :total="total" @change="load" />
     <div v-if="history" class="tools">
       <label
-        >查看版本<select v-model="selected">
-          <option v-for="(v, i) in versions" :value="i">
-            V{{ v.snapshot.publishedVersion }} · {{ v.actor }}
+        >查看版本<select :disabled="switching" :value="selected.snapshot.publishedVersion" @change="switchVersion($event, false)">
+          <option v-for="v in options" :key="v.version" :value="v.version">
+            V{{ v.version }} · {{ v.actor }}
           </option>
         </select></label
       >
       <label
-        >比较版本<select v-model="baseline">
-          <option :value="-1">不比较</option>
-          <option v-for="(v, i) in versions" :value="i">V{{ v.snapshot.publishedVersion }}</option>
+        >比较版本<select :disabled="switching" :value="baseline?.snapshot.publishedVersion || 0" @change="switchVersion($event, true)">
+          <option :value="0">不比较</option>
+          <option v-for="v in options" :key="v.version" :value="v.version">V{{ v.version }}</option>
         </select></label
       >
       <button @click="$emit('restore', current)">恢复为草稿</button>
     </div>
     <p v-if="history">
-      {{ new Date(versions[selected].at).toLocaleString('zh-CN') }} · {{ versions[selected].actor }} ·
-      {{ versions[selected].note }}
+      {{ new Date(selected.at).toLocaleString('zh-CN') }} · {{ selected.actor }} ·
+      {{ selected.note }}
     </p>
     <p v-if="context?.dataset">发布时来源表　{{ context.dataset.config.source }}</p>
     <p v-if="action === 'detail' && current.datasetId">
@@ -135,7 +174,7 @@ const title = { publish: '发布确认', disable: '停用确认', versions: '版
         </thead>
         <tbody>
           <tr v-for="(value, label) in after" :class="{ changed: previous && before[label] !== value }">
-            <th>{{ label }}</th>
+            <th>{{ $zh(label) }}</th>
             <td v-if="previous">{{ before[label] || (before[label] === 0 ? 0 : '—') }}</td>
             <td>{{ value || (value === 0 ? 0 : '—') }}</td>
           </tr>
@@ -220,6 +259,7 @@ const title = { publish: '发布确认', disable: '停用确认', versions: '版
     </template>
     <template v-if="history">
       <h3>操作记录</h3>
+      <PageControls v-if="eventTotal > 20" :page="eventPage" :total="eventTotal" @change="loadEvents" />
       <p v-for="e in events">
         {{ new Date(e.at).toLocaleString('zh-CN') }}　{{ e.actor }}　{{ e.action }} V{{ e.version }}
       </p>

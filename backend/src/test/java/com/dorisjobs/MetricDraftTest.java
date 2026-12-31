@@ -130,6 +130,40 @@ class MetricDraftTest {
         assertThat(metrics.list()).isEmpty();
         assertThat(datasets.references(ds.id())).isEmpty();
     }
+    @Autowired MetricBrowse browse;
+
+    @Test void listsPageBeforeJoiningTagsAndKeepLiveAndDraftSeparate() {
+        var ds = setup();
+        var domain = domains.create(new MetricDomainController.Domain(null,"RESEARCH","科研","科研处","张","",true,null),null);
+        var first = store.saveTag(null,"校级",true);
+        var second = store.saveTag(null,"学院级",true);
+        for (int i=0; i<21; i++) {
+            var item = metrics.create(new MetricDraftController.Input("PUB_"+i,"科研成果"+i,domain.id(),
+                    ds.id(),1L,null,config("SUM(papers)",""),List.of(first.id(),second.id())),null);
+            if (i==0) publish(item);
+        }
+        var page = browse.page(1,false,domain.id(),"校级");
+        assertThat(page.total()).isEqualTo(21);
+        assertThat(page.items()).hasSize(20).allSatisfy(row -> assertThat(row.tagIds()).hasSize(2));
+        assertThat(browse.page(2,false,"","论文篇数").items()).hasSize(1);
+        assertThat(browse.page(1,false,"","%").items()).isEmpty();
+        var live = browse.page(1,true,domain.id(),"pub_").items();
+        assertThat(live).hasSize(1);
+        var row = live.getFirst();
+        assertThat(row.datasetId()).isEqualTo(ds.id());
+        assertThat(row.mode()).isEqualTo("CUSTOM");
+        assertThat(browse.live(row.id()).code()).isEqualTo("PUB_0");
+        assertThat(browse.versions(row.id(),1).items()).hasSize(1);
+        assertThat(browse.version(row.id(),1).snapshot().id()).isEqualTo(row.id());
+        assertThat(releases.eventPage(row.id(),1).items()).isNotEmpty();
+        assertThat(browse.dependencies(new MetricBrowse.References(Set.of(),Set.of("PUB_0")))).hasSize(1);
+        assertThat(datasets.page(1,"papers","","").items()).hasSize(1);
+        assertThat(datasets.page(1,"","ads.research_output",ds.id()).items()).hasSize(1);
+        assertThat(domains.page(1,"科研",true).items()).contains(domain);
+        assertThat(store.tagPage(1,"校级",Models.TagScope.COMMON).items()).hasSize(1);
+        assertThatThrownBy(() -> browse.page(0,false,"","")).isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Autowired MetricReleases releases;
     private MetricDraftController.Draft publish(MetricDraftController.Draft d) {
         var plan=releases.preview(d.id(),false);

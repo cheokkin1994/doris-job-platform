@@ -64,7 +64,7 @@ defineExpose({ inspect })
       <label class="scenario"
         >模拟来源
         <select :value="scenario" aria-label="模拟来源" @change="emit('scenario', $event.target.value)">
-          <option v-for="(label, key) in scenarios" :value="key">{{ label }}</option>
+          <option v-for="(label, key) in scenarios" :value="key">{{ $zh(label) }}</option>
         </select>
       </label>
       <span class="hint">仅影响本机同一张样例表，可随时切回原始表结构</span>
@@ -74,8 +74,8 @@ defineExpose({ inspect })
       来源 {{ result.fields.length }} 个字段　·　{{ records.length }} 个引用指标　·　分区
       {{ result.selected.join('、') }}　·　上次同步 {{ dataset.syncedAt || '首次登记' }}
     </p>
-    <span v-if="notice" class="pill" role="status">{{ notice }}</span>
-    <p v-if="error && !result.error" class="error">{{ error }}</p>
+    <span v-if="notice" class="pill" role="status">{{ $zh(notice) }}</span>
+    <p v-if="error && !result.error" class="error">{{ $zh(error) }}</p>
   </div>
   <dialog @close="review = null" ref="dialog" class="review" aria-labelledby="review-title">
     <template v-if="review">
@@ -118,7 +118,7 @@ defineExpose({ inspect })
             </thead>
             <tbody>
               <tr v-for="c in review.changes">
-                <td :class="c.risk ? 'error' : ''">{{ c.kind }}</td>
+                <td :class="c.risk ? 'error' : ''">{{ $zh(c.kind) }}</td>
                 <td>{{ c.id }}</td>
                 <td>{{ c.before ?? '—' }}</td>
                 <td>{{ c.after ?? '—' }}</td>

@@ -65,7 +65,7 @@ function manual() {
 </script>
 <template>
   <div class="bar">
-    <h3>{{ title }}</h3>
+    <h3>{{ $zh(title) }}</h3>
     <div class="switcher">
       <button :class="{ on: !filter.manual }" @click="filter.manual = false">条件配置</button>
       <button :class="{ on: filter.manual }" @click="manual">自定义 SQL</button>
@@ -80,7 +80,7 @@ function manual() {
       placeholder="填写 WHERE 后的表达式，留空表示不限制"
     ></textarea>
     <div class="hint">可用字段　{{ columns.map((f) => f.id).join('、') || '无' }}　·　仅当前模式生效</div>
-    <small v-if="error && !filter.sql">{{ error }}</small>
+    <small v-if="error && !filter.sql">{{ $zh(error) }}</small>
   </template>
   <template v-else>
     <div class="rule" v-for="(r, i) in filter.rules" :key="i">
@@ -89,7 +89,7 @@ function manual() {
       </select>
       <select aria-label="运算符" v-model="r.op" @change="r.preset = null">
         <option v-for="op in operators(r)" :value="op">
-          {{ (dateRule(r) && dateNames[op]) || names[op] || op }}
+          {{ $zh((dateRule(r) && dateNames[op]) || names[op] || op) }}
         </option>
       </select>
       <div class="values">

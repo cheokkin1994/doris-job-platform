@@ -33,14 +33,36 @@ public class DatasetService {
     }
 
     public List<Map<String,Object>> list() {
+        return summaries("metric_dataset d WHERE d.deleted_at IS NULL");
+    }
+
+    public ListPage<Map<String,Object>> page(int page, String search, String source, String selected) {
+        String from = " FROM metric_dataset WHERE deleted_at IS NULL";
+        var args = new ArrayList<Object>();
+        if (!source.isEmpty()) {
+            from += " AND CONCAT(source_db,'.',source_table)=?";
+            args.add(source);
+        }
+        if (!selected.isBlank()) {
+            from += " AND id=?";
+            args.add(id(selected));
+        }
+        if (!search.isBlank()) {
+            from += " AND LOCATE(?,LOWER(CONCAT_WS(' ',code,name,owner_name,CONCAT(source_db,'.',source_table))))>0";
+            args.add(ListPage.term(search));
+        }
+        String window = "(SELECT *" + from + " ORDER BY id DESC" + ListPage.limit(page) + ") d";
+        return new ListPage<>(summaries(window,args.toArray()),ListPage.count(db,from,args));
+    }
+
+    private List<Map<String,Object>> summaries(String window, Object... args) {
         return db.query("""
                 SELECT d.id,d.code,d.name,d.owner_name,d.source_db,d.source_table,d.partition_column,d.verified_at,d.revision,
                 (SELECT COUNT(*) FROM metric_dataset_field f WHERE f.dataset_id=d.id AND f.active) field_count,
                 (SELECT COUNT(DISTINCT metric_code) FROM metric_dataset_usage u WHERE u.dataset_id=d.id) usage_count
-                FROM metric_dataset d WHERE d.deleted_at IS NULL ORDER BY d.id DESC
-                """,(rs,i)->Map.<String,Object>of("id",rs.getString(1),"code",rs.getString(2),"name",rs.getString(3),
+                FROM """ + " " + window + " ORDER BY d.id DESC",(rs,i)->Map.<String,Object>of("id",rs.getString(1),"code",rs.getString(2),"name",rs.getString(3),
                 "owner",rs.getString(4),"source",rs.getString(5)+"."+rs.getString(6),"partitionColumn",Objects.toString(rs.getString(7),""),
-                "verifiedAt",rs.getTimestamp(8).toInstant().toString(),"revision",rs.getLong(9),"fields",rs.getInt(10),"references",rs.getInt(11)));
+                "verifiedAt",rs.getTimestamp(8).toInstant().toString(),"revision",rs.getLong(9),"fields",rs.getInt(10),"references",rs.getInt(11)),args);
     }
 
     private long id(String value) {

@@ -54,9 +54,19 @@ public class MetricReleases {
 
     @GetMapping("/{key}/events")
     public List<Map<String,Object>> events(@PathVariable String key){
+        return events(key,"");
+    }
+
+    @GetMapping("/{key}/events/page")
+    public ListPage<Map<String,Object>> eventPage(@PathVariable String key, @RequestParam int page) {
+        return new ListPage<>(events(key,ListPage.limit(page)),
+                ListPage.count(db,"FROM metric_event WHERE metric_id=?",List.of(id(key))));
+    }
+
+    private List<Map<String,Object>> events(String key, String limit) {
         return db.query("""
                 SELECT version_no,action_name,actor,created_at FROM metric_event WHERE metric_id=? ORDER BY id DESC
-                """,(rs,i)->Map.of("version",rs.getInt(1),"action",rs.getString(2),"actor",rs.getString(3),
+                """ + limit,(rs,i)->Map.of("version",rs.getInt(1),"action",rs.getString(2),"actor",rs.getString(3),
                 "at",rs.getTimestamp(4).toInstant().toString()),id(key));
     }
 

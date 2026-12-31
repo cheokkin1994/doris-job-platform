@@ -56,7 +56,7 @@ const status = computed(() => ({ RUNNING: '查询中', SUCCEEDED: '成功', FAIL
       <div class="section-head"><h2>库表</h2><button :disabled="metadataBusy" @click="emit('reload')">{{ metadataBusy ? '刷新中…' : '刷新库表' }}</button></div>
       <label>搜索库表<input v-model="search" type="search" placeholder="搜索库、表或字段"></label>
       <p class="muted">{{ databases.length }} 个库 · {{ tables.length }} 张表</p>
-      <p v-if="metadataError" class="error" role="alert">{{ metadataError }}</p>
+      <p v-if="metadataError" class="error" role="alert">{{ $zh(metadataError) }}</p>
       <p v-if="metadataBusy" class="muted" role="status">正在读取可访问的库表…</p>
       <div v-for="group in groups" :key="group.name" class="sql-database">
         <button class="sql-db-toggle" :aria-label="`展开数据库 ${group.name}`" :aria-expanded="Boolean(search.trim()) || expanded.has(group.name)" @click="toggle(group.name)">
@@ -76,7 +76,7 @@ const status = computed(() => ({ RUNNING: '查询中', SUCCEEDED: '成功', FAIL
         <div class="section-head"><h2>查询编辑器</h2><span class="muted">只读 SELECT / WITH</span></div>
         <label>查询 SQL<textarea ref="editor" :value="modelValue" rows="10" spellcheck="false" @input="emit('update:modelValue', $event.target.value)" /></label>
         <div class="actions spaced"><button class="primary" :disabled="busy || !modelValue.trim()" @click="emit('run')">{{ busy ? '查询中…' : '执行查询' }}</button><button v-if="busy && query" @click="emit('cancel')">取消查询</button></div>
-        <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="status" class="muted" role="status">{{ status }}</p>
+        <p v-if="error" class="error" role="alert">{{ $zh(error) }}</p><p v-if="status" class="muted" role="status">{{ $zh(status) }}</p>
         <ResultTable :result="query?.result" />
       </section>
       <section v-if="selected" class="panel pad sql-schema" aria-label="所选表字段">

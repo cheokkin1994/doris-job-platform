@@ -1,9 +1,10 @@
+import { uiLanguage } from './ui-language.js'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
-  plugins: [vue(), {
+  plugins: [uiLanguage(), vue(), {
     name: 'inline-login-emblem',
     apply: 'build',
     // 未认证时后端只允许访问登录页，校徽及图标须随页面一起返回。
