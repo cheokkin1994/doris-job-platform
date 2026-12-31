@@ -24,7 +24,7 @@ defineExpose({ ask })
       <h2 id="confirm-title">{{ $zh(options.title) }}</h2>
       <p class="confirm-name">{{ options.name }}</p>
       <p id="confirm-description" class="confirm-description">{{ $zh(options.description) }}</p>
-      <label v-if="options.match" class="confirm-field">输入完整 Job 名称以确认<input v-model="input" autofocus autocomplete="off" :placeholder="options.match" spellcheck="false"></label>
+      <label v-if="options.match" class="confirm-field"><span class="required-mark">输入完整 Job 名称以确认</span><input aria-required="true" v-model="input" autofocus autocomplete="off" :placeholder="options.match" spellcheck="false"></label>
       <div class="confirm-footer"><button type="button" @click="finish(false)">取消</button><button :class="options.danger ? 'destructive-button' : 'primary'" :disabled="!!options.match && input !== options.match">{{ $zh(options.button || '确认') }}</button></div>
     </form>
   </dialog>

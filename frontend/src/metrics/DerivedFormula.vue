@@ -65,7 +65,7 @@ function insert(code) {
       <p v-if="!options.length" class="hint">没有匹配的已发布指标</p>
     </div>
     <label
-      >* 计算公式<textarea
+      ><span class="required-mark">计算公式</span><textarea aria-required="true"
         ref="editor"
         v-model="formula"
         rows="3"

@@ -526,9 +526,9 @@ function close() {
       <p v-if="notice" role="status">{{ $zh(notice) }}</p>
       <fieldset :disabled="busy" class="panel pad">
         <template v-if="!detail">
-          <div class="bar">
+          <div class="bar table-filters">
             <SourcePicker v-model="db" database :sources="catalog.databases" class="database-picker" />
-            <input type="search" v-model="search" placeholder="搜索表名、注释" /><button @click="run(load)">
+            <label>表名或注释<input type="search" v-model="search" placeholder="搜索表名、注释" /></label><button @click="run(load)">
               刷新</button
             ><span>共 {{ catalog.total || 0 }} 张表</span>
           </div>
@@ -711,13 +711,13 @@ function close() {
         <p v-if="error" role="alert" class="error">{{ $zh(error) }}</p>
         <template v-if="!preview">
           <div v-if="draft.kind === '新建库'" class="databaseForm">
-            <label>数据库名称<input v-model="draft.name" maxlength="64" placeholder="例如 ads_research" /></label>
+            <label><span class="required-mark">数据库名称</span><input aria-required="true" v-model="draft.name" maxlength="64" placeholder="例如 ads_research" /></label>
             <span>以字母或下划线开头，仅限英文字母、数字和下划线，最多 64 个字符。</span>
             <label>建库备注（选填）<input v-model="draft.comment" maxlength="256" placeholder="仅保存到平台变更记录" /></label>
           </div>
           <div class="bar settings" v-if="['建表', '复制表', 'DDL 建表'].includes(draft.kind)">
             <SourcePicker v-model="draft.database" database :sources="catalog.databases" class="database-picker half" />
-            <label class="half"><span><b class="red">*</b> 表名</span><input required v-model="draft.name" /></label>
+            <label class="half"><span class="required-mark">表名</span><input required v-model="draft.name" /></label>
           </div>
           <template v-if="draft.kind === '建表'">
             <div class="bar settings">
@@ -728,11 +728,11 @@ function close() {
                   <option>AGGREGATE</option>
                 </select></label
               >
-              <label class="half"><span><b class="red">*</b> 表注释</span><input required maxlength="512" v-model="draft.comment" /></label>
+              <label class="half"><span class="required-mark">表注释</span><input required maxlength="512" v-model="draft.comment" /></label>
             </div>
             <div class="bar settings">
-              <label>分桶数<input title="填写正整数，或输入 AUTO 由 Doris 自动估算桶数" v-model="draft.buckets" /></label
-              ><label>副本数<input type="number" min="1" v-model="draft.replicas" /></label>
+              <label><span class="required-mark">分桶数</span><input aria-required="true" title="填写正整数，或输入 AUTO 由 Doris 自动估算桶数" v-model="draft.buckets" /></label
+              ><label><span class="required-mark">副本数</span><input aria-required="true" type="number" min="1" v-model="draft.replicas" /></label>
               <label
                 >分区方式<select v-model="draft.partition">
                   <option value="none">无分区</option>
@@ -740,7 +740,7 @@ function close() {
                   <option value="range">手动日期范围</option>
                 </select></label
               >
-              <label>分区字段<select v-model="draft.partitionId" :disabled="draft.partition === 'none'">
+              <label><span :class="{ 'required-mark': draft.partition !== 'none' }">分区字段</span><select :aria-required="draft.partition !== 'none'" v-model="draft.partitionId" :disabled="draft.partition === 'none'">
                 <option v-if="draft.partition === 'none'" :value="draft.partitionId">不适用</option>
                 <template v-else>
                   <option v-if="!partitionColumn" disabled :value="draft.partitionId">请选择日期字段</option>
@@ -749,12 +749,12 @@ function close() {
               </select></label>
             </div>
             <div class="key-summary">
-              <strong>{{ $zh(keyLabel) }}</strong>
+              <strong class="required-mark">{{ $zh(keyLabel) }}</strong>
               <span>{{ keyFields.map(f => f.name || '未命名').join(' + ') || '请在字段定义中勾选' }}</span>
               <span v-if="draft.model === 'UNIQUE' && keyFields.length">按以上字段组合去重</span>
             </div>
             <div class="key-summary" role="group" aria-label="Hash 分桶字段">
-              <strong><b class="red">*</b> Hash 分桶字段（可多选）</strong>
+              <strong class="required-mark">Hash 分桶字段（可多选）</strong>
               <label v-for="name in bucketNames" :key="name">
                 <input type="checkbox" v-model="draft.bucket" :value="name" />{{ name }}<span v-if="name === suggestedBucket">（推荐）</span>
               </label>
@@ -777,8 +777,8 @@ function close() {
                 <thead>
                   <tr>
                     <th>变更</th>
-                    <th>字段</th>
-                    <th>类型</th>
+                    <th class="required-mark">字段</th>
+                    <th class="required-mark">类型</th>
                     <th>允许空值</th>
                     <th>默认值</th>
                     <th>注释</th>
@@ -860,10 +860,10 @@ function close() {
                 <input type="checkbox" :checked="f.isKey" :disabled="f === partitionColumn || (!f.isKey && valueOnly(f.type))"
                   :aria-label="keyLabel + ' ' + (f.name || i + 1)" @change="toggleKey(f, $event.target.checked)" />
               </label>
-              <label>字段名<input v-model="f.name" :disabled="draft.kind === '修改字段'" /></label
-              ><label>类型<input :disabled="f === partitionColumn" list="columnTypes" v-model="f.type" @input="changeType(f, $event.target.value)" /></label>
+              <label><span class="required-mark">字段名</span><input aria-required="true" v-model="f.name" :disabled="draft.kind === '修改字段'" /></label
+              ><label><span class="required-mark">类型</span><input aria-required="true" :disabled="f === partitionColumn" list="columnTypes" v-model="f.type" @input="changeType(f, $event.target.value)" /></label>
               <label>默认值<input v-model="f.defaultValue" /></label
-              ><label><span><b class="red">*</b> 字段注释</span><input required maxlength="512" v-model="f.comment" /></label>
+              ><label><span class="required-mark">字段注释</span><input required maxlength="512" v-model="f.comment" /></label>
               <label v-if="draft.model === 'AGGREGATE' && !f.isKey"
                 >聚合<select v-model="f.agg">
                   <option v-for="a in aggregations(f.type)">{{ a }}</option>
@@ -879,8 +879,8 @@ function close() {
             </div>
             <button v-if="draft.kind === '建表'" @click="draft.fields.push(column())">＋ 添加字段</button>
           </template>
-          <label v-if="draft.kind === '重命名字段'">新字段名<input v-model="draft.name" /></label>
-          <div class="bar" v-if="draft.kind === '修改属性'">
+          <label v-if="draft.kind === '重命名字段'"><span class="required-mark">新字段名</span><input aria-required="true" v-model="draft.name" /></label>
+          <div class="bar property-editor" v-if="draft.kind === '修改属性'">
             <select v-model="draft.property" @change="draft.value = ''">
               <option v-for="n in properties" :value="n">{{ $zh(propertyLabels[n]) }} · {{ n }}</option></select
             ><select v-if="draft.property === 'dynamic_partition.enable'" v-model="draft.value">
@@ -890,7 +890,7 @@ function close() {
             <select v-else-if="draft.property === 'dynamic_partition.time_unit'" v-model="draft.value">
               <option v-for="unit in ['HOUR', 'DAY', 'WEEK', 'MONTH', 'YEAR']">{{ unit }}</option>
             </select>
-            <input v-else v-model="draft.value" placeholder="属性值" />
+            <label v-else><span class="required-mark">属性值</span><input aria-required="true" v-model="draft.value" placeholder="属性值" /></label>
           </div>
           <template v-if="draft.kind.includes('DDL')">
             <p>
@@ -901,7 +901,7 @@ function close() {
               }}
             </p>
             <code>{{ change.action === 'CREATE' ? 'CREATE' : 'ALTER' }} TABLE {{ change.target }}</code>
-            <textarea
+            <label><span class="required-mark">DDL 内容</span><textarea aria-required="true"
               v-model="draft.raw"
               rows="7"
               :placeholder="
@@ -909,7 +909,7 @@ function close() {
                   ? '(dt DATE COMMENT \'日期\') DUPLICATE KEY(dt) COMMENT \'示例表\' DISTRIBUTED BY HASH(dt) BUCKETS 3 PROPERTIES (&quot;replication_num&quot;=&quot;1&quot;)'
                   : 'ADD COLUMN papers BIGINT NULL'
               "
-            ></textarea>
+            ></textarea></label>
           </template>
           <pre v-if="!['编辑表结构', '新建库'].includes(draft.kind)"
             >{{ change.target }} · {{ change.action }} {{ change.clause }}</pre
@@ -941,7 +941,7 @@ function close() {
           <p v-else>目标 Job、数据集及直接引用指标 · {{ preview.dependencies.join('、') || '无' }}</p>
           <p v-if="preview.blocked" class="red">请先处理关联 Job 或数据集。</p>
           <label v-if="destructive" class="red"
-            >删除可能导致数据丢失，输入 {{ change.target }} 确认<input v-model="confirmation"
+            ><span class="required-mark">删除可能导致数据丢失，输入 {{ change.target }} 确认</span><input aria-required="true" v-model="confirmation"
           /></label>
           <div class="bar">
             <button @click="revise">返回编辑</button
@@ -1033,7 +1033,7 @@ dialog::backdrop {
   max-width: 95vw;
 }
 .creating .bar:first-child { margin-top: 0; }
-.creating .settings, .creating .field {
+.settings, .creating .field {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: end;
@@ -1044,14 +1044,35 @@ dialog::backdrop {
 .key-summary input[type=checkbox] { width:16px; height:16px; min-height:0; margin:0; accent-color:#2455a4; }
 .key-summary span { color:#52647b; }
 .partition-hint { font-size:13px; color:#934310; }
-.creating .half { grid-column: span 2; width: 100%; }
-.creating label { display: grid; gap: 6px; min-width: 0; }
+.settings .half { grid-column: span 2; width: 100%; }
+.creating label, .settings label, .table-filters label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.table-filters, .property-editor { align-items: end; }
+.table-filters > span { line-height: 40px; }
+.table-filters > label, .table-filters > .database-picker { width: min(220px, 100%); }
+.table-filters > button, .database-picker :deep(.source-control), .settings label > input {
+  height: 40px;
+  min-height: 40px;
+}
+.database-picker { line-height: 18px; }
+.database-picker :deep(.source-control) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.settings > label > span, .creating .field label > span { color: inherit; font-size: inherit; }
 .creating label input:not([type=checkbox]), .creating label select,
-.creating .half :deep(> button) {
+.settings .half :deep(.source-control) {
   width: 100%;
   min-width: 0;
-  height: 38px;
-  min-height: 38px;
+  height: 40px;
+  min-height: 40px;
 }
 .fields-title { border-top: 1px solid #e2e8f0; padding-top: 14px; margin: 18px 0 10px; font-size: 14px; }
 .creating .field {
@@ -1060,18 +1081,19 @@ dialog::backdrop {
   margin: 8px 0;
 }
 .creating .field.aggregate { grid-template-columns: 36px 48px 1fr 1.2fr 1fr 1.1fr 160px 64px 120px; }
-.field-actions, .field > span { display: flex; gap: 10px; align-items: center; height: 38px; }
+.field-actions, .field > span { display: flex; gap: 10px; align-items: center; height: 40px; }
 .field > span[draggable] { cursor: grab; }
 .field-actions button.link { padding: 0; min-width: 0; font-size: 13px; }
 .creating .nullable { justify-items: center; }
 .creating .nullable input[type=checkbox] {
-  width: 16px; height: 16px; min-height: 0; margin: 11px 0; accent-color: #2455a4;
+  width: 16px; height: 16px; min-height: 0; margin: 12px 0; accent-color: #2455a4;
 }
 .creating fieldset > button.primary { float: right; }
 @media (max-width: 960px) {
-  .creating .settings, .creating .field, .creating .field.aggregate { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .settings, .creating .field, .creating .field.aggregate { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .field > span[draggable], .field-actions { grid-column: 1 / -1; height: auto; }
 }
+.settings input[type='number'] { width: 100%; }
 input[type='number'] {
   width: 88px;
 }

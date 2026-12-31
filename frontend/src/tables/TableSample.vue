@@ -63,10 +63,10 @@ async function run() {
           </select></label
         >
         <label v-if="['DAY', 'RANGE'].includes(mode)"
-          >日期<input required type="date" v-model="start"
+          ><span class="required-mark">日期</span><input required type="date" v-model="start"
         /></label>
         <label v-if="mode === 'RANGE'"
-          >结束日期<input required type="date" v-model="end" :min="start"
+          ><span class="required-mark">结束日期</span><input required type="date" v-model="end" :min="start"
         /></label>
         <button class="primary">{{ busy ? '读取中…' : '预览 20 行' }}</button>
       </div>

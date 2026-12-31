@@ -26,7 +26,7 @@ function choose(source) {
 
 <template>
   <div class="picker">
-    <span v-if="!all"><b>*</b> {{ $zh(label) }}</span>
+    <span v-if="!all" class="required-mark">{{ $zh(label) }}</span>
     <button class="source-control" type="button" :aria-label="$zh(label)" aria-haspopup="dialog" :disabled="disabled" @click="open">
       {{ selected || (all ? '全部数据库' : database ? '请选择数据库' : '搜索库表或视图') }}{{ selected && !sources.includes(selected) ? '（不可见）' : '' }}
     </button>

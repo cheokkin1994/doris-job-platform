@@ -43,14 +43,13 @@ function change(partition) {
       </select>
     </label>
     <label v-if="choice?.partition === '指定分区'"
-      >指定日期
-      <select v-model="choice.start" aria-label="指定分区日期">
+      ><span class="required-mark">指定日期</span><select aria-required="true" v-model="choice.start" aria-label="指定分区日期">
         <option v-for="day in days" :key="day">{{ day }}</option>
       </select>
     </label>
     <template v-if="choice?.partition === '分区范围'">
-      <label>分区起日<input type="date" v-model="choice.start" /></label>
-      <label>分区止日<input type="date" v-model="choice.end" /></label>
+      <label><span class="required-mark">分区起日</span><input aria-required="true" type="date" v-model="choice.start" /></label>
+      <label><span class="required-mark">分区止日</span><input aria-required="true" type="date" v-model="choice.end" /></label>
     </template>
     <span v-if="!trial" class="hint" role="status"
       >实际分区 {{ dataset.partitionColumn }}　<b>{{ matching.join('、') || '无匹配分区' }}</b></span

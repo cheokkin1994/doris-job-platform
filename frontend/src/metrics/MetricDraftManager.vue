@@ -585,14 +585,14 @@ async function removeMetric() {
           </p>
           <div class="fields spaced code-fields draft-fields">
             <label
-              >* 指标名称<input
+              ><span class="required-mark">指标名称</span><input aria-required="true"
                 aria-label="指标名称"
                 v-model.trim="draft.name"
                 maxlength="128"
                 placeholder="主题域内唯一"
             /></label>
             <label
-              >* 指标编码<input
+              ><span class="required-mark">指标编码</span><input aria-required="true"
                 aria-label="指标编码"
                 aria-describedby="metric-code-hint"
                 v-model.trim="draft.code"
@@ -600,15 +600,15 @@ async function removeMetric() {
                 placeholder="例如 RES_PAPER_CNT"
             /></label>
             <DomainPicker by-id v-model="draft.domainId" :domains="domains" @change="changeDomain" />
-            <label>* 单位<input aria-label="单位" maxlength="32" v-model.trim="config.unit" /></label>
-            <label>小数位数<input type="number" min="0" max="10" v-model.number="config.digits" /></label>
+            <label><span class="required-mark">单位</span><input aria-required="true" aria-label="单位" maxlength="32" v-model.trim="config.unit" /></label>
+            <label><span class="required-mark">小数位数</span><input aria-required="true" type="number" min="0" max="10" v-model.number="config.digits" /></label>
             <MetricTags v-model="draft.tagIds" :tags="tags" />
             <label v-for="key in ['department', 'owner', 'techOwner']"
-              >* {{ $zh(required[key]) }}<input :aria-label="$zh(required[key])" maxlength="128" v-model.trim="config[key]"
+              ><span class="required-mark">{{ $zh(required[key]) }}</span><input aria-required="true" :aria-label="$zh(required[key])" maxlength="128" v-model.trim="config[key]"
             /></label>
           </div>
           <label class="spaced"
-            >* 业务定义<textarea
+            ><span class="required-mark">业务定义</span><textarea aria-required="true"
               aria-label="业务定义"
               rows="2"
               maxlength="2000"
@@ -628,7 +628,7 @@ async function removeMetric() {
           <div class="fields spaced">
             <label>搜索数据集<input type="search" v-model="dsSearch" placeholder="名称、编码、来源或负责人" /></label>
             <label
-              >* 数据集<select
+              ><span class="required-mark">数据集</span><select aria-required="true"
                 aria-label="数据集"
                 :value="draft.datasetId"
                 @change="run(() => selectDataset($event.target.value))"
@@ -651,7 +651,7 @@ async function removeMetric() {
                 </select></label
               >
               <label v-if="calc.mode !== 'CUSTOM'"
-                >计算字段<select v-model="calc.field">
+                ><span class="required-mark">计算字段</span><select aria-required="true" v-model="calc.field">
                   <option value="">请选择可计算字段</option>
                   <option v-for="f in allowed" :value="f.name">{{ fieldLabel(f) }}</option>
                 </select></label
@@ -664,7 +664,7 @@ async function removeMetric() {
             <p v-if="!allowed.length" class="alert error">数据集未开放可计算字段，请先在数据集管理中配置。</p>
             <template v-if="calc.mode === 'CUSTOM'"
               ><label class="spaced"
-                >自定义 AGG<textarea
+                ><span class="required-mark">自定义 AGG</span><textarea aria-required="true"
                   aria-label="自定义 AGG"
                   rows="3"
                   v-model="calc.expression"
@@ -682,10 +682,10 @@ async function removeMetric() {
                 </select></label
               >
               <label v-if="['RANGE', 'DAY'].includes(partition.mode)"
-                >分区日期<input type="date" v-model="partition.start"
+                ><span class="required-mark">分区日期</span><input aria-required="true" type="date" v-model="partition.start"
               /></label>
               <label v-if="partition.mode === 'RANGE'"
-                >结束日期<input type="date" v-model="partition.end"
+                ><span class="required-mark">结束日期</span><input aria-required="true" type="date" v-model="partition.end"
               /></label>
             </div>
           </template>

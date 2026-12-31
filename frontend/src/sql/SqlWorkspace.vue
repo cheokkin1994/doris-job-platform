@@ -74,7 +74,7 @@ const status = computed(() => ({ RUNNING: '查询中', SUCCEEDED: '成功', FAIL
     <div class="sql-main">
       <section class="panel pad">
         <div class="section-head"><h2>查询编辑器</h2><span class="muted">只读 SELECT / WITH</span></div>
-        <label>查询 SQL<textarea ref="editor" :value="modelValue" rows="10" spellcheck="false" @input="emit('update:modelValue', $event.target.value)" /></label>
+        <label><span class="required-mark">查询 SQL</span><textarea aria-required="true" ref="editor" :value="modelValue" rows="10" spellcheck="false" @input="emit('update:modelValue', $event.target.value)" /></label>
         <div class="actions spaced"><button class="primary" :disabled="busy || !modelValue.trim()" @click="emit('run')">{{ busy ? '查询中…' : '执行查询' }}</button><button v-if="busy && query" @click="emit('cancel')">取消查询</button></div>
         <p v-if="error" class="error" role="alert">{{ $zh(error) }}</p><p v-if="status" class="muted" role="status">{{ $zh(status) }}</p>
         <ResultTable :result="query?.result" />
