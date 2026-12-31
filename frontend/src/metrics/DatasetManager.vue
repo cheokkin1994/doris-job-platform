@@ -1,6 +1,6 @@
 <script setup>
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { api } from '../api'
 import DatasetDelete from './DatasetDelete.vue'
@@ -317,7 +317,7 @@ async function save() {
           <label
             v-for="[id, label, max] in requiredFields"
             :key="id"
-            ><span><b>*</b> {{ $zh(label) }}</span>
+            ><span class="required-mark">{{ $zh(label) }}</span>
             <input
               v-model.trim="draft[id]"
               :aria-label="label"
@@ -407,7 +407,7 @@ async function save() {
                 <tr>
                   <th>字段名 / 来源注释</th>
                   <th>类型</th>
-                  <th>显示名称</th>
+                  <th class="required-mark">显示名称</th>
                   <th v-for="(label, key) in uses">
                     {{ label
                     }}<SelectionActions

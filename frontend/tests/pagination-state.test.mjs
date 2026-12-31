@@ -47,9 +47,9 @@ test('screen state reads bounded pages and only loads operation details on reque
 })
 
 test('backfill select-all spans matching pages and preserves selection while paging', async()=>{
- const source=await readFile(new URL('../src/components/BackfillWorkspace.vue',import.meta.url),'utf8')
+ const source=await readFile(new URL('../src/backfill/BackfillWorkspace.vue',import.meta.url),'utf8')
  const compiled=compileScript(parse(source).descriptor,{id:'backfill-test'}).content.replace(/^import (\w+) from ['"].*\.vue['"]$/gm,'const $1 = {}').replace("from '../api'","from '../api.js'").replace("from '../time'","from '../time.js'")
- const temporary=new URL('../src/components/.backfill-state-probe.mjs',import.meta.url), original=globalThis.fetch
+ const temporary=new URL('../src/backfill/.backfill-state-probe.mjs',import.meta.url), original=globalThis.fetch
  let count=25
  globalThis.fetch=async path=>{
   const url=new URL(path,'http://test');let result

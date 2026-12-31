@@ -6,7 +6,7 @@
 # Word / WPS temporary lock files
 **/.~*.docx
 **/~$*
-backend/target/
+backend/**/target/
 backend/data/
 data/
 *.mv.db

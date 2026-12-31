@@ -58,3 +58,20 @@ select:not([multiple]), .mc .source-control {
 @media (max-width: 560px) {
   .filters.record-filters, .filters, .fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.required-mark::before {
+  content: '*';
+  content: '*' / '';
+  margin-inline-end: 4px;
+  color: #b42318;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+.target-caption > button.link {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  line-height: inherit;
+  font-size: inherit;
+}

@@ -30,7 +30,7 @@ function choose(code) {
 
 <template>
   <div class="domain-picker">
-    主题域
+    <span class="required-mark">主题域</span>
     <button type="button" class="choice source-control" aria-label="选择主题域" aria-haspopup="dialog" @click="open">
       {{ current?.name || '请选择主题域' }}
     </button>

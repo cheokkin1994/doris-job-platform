@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { usePage } from '../usePage'
 import { api, requestKey } from '../api'
 import { partitionModes } from './dates'
@@ -230,7 +230,7 @@ const title = { publish: '发布确认', disable: '停用确认', versions: '版
       </p>
       <p v-if="blocked" class="alert error">仍有已发布的下游引用，请先调整或停用下游指标。</p>
       <template v-else>
-        <label v-if="publishing">* 发布说明<textarea maxlength="500" v-model.trim="note" rows="2" /></label>
+        <label v-if="publishing"><span class="required-mark">发布说明</span><textarea aria-required="true" maxlength="500" v-model.trim="note" rows="2" /></label>
         <label class="confirm" v-if="publishing"
           ><input type="checkbox" v-model="verified" />我已完成验算并核对结果</label
         >

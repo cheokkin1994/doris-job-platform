@@ -1,6 +1,6 @@
 # 数据任务管理平台
 
-用于 Doris Job 的研发、发布、运行管理和历史回填。Java 21 + Spring Boot + Vue 3，前后端打包为一个 JAR，支持 Docker 或直接 Java 启动。
+用于 Doris Job 的研发、发布、运行管理和历史回填。Java 21 + Spring Boot + Vue 3，管理界面随 Web 服务打包，调度服务独立构建，支持 Docker 或直接 Java 启动。
 
 ## 主要功能
 
@@ -47,3 +47,26 @@ prod 首次部署请参考 [部署与配置](docs/部署与配置.md)，填写�
 | [后端接口说明](backend/README.md) | API 与后端实现说明 |
 
 原始 HTML 原型保留在 `prototype/`，独立于应用构建。
+
+## 构建与服务边界
+
+在项目根目录使用 Java 21、Maven 3.9 和 Node.js 22。
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+mvn -f backend/pom.xml clean verify
+```
+
+| 模块 | 职责 | 产物 |
+|---|---|---|
+| platform-common | 共用模型、Doris 接口、SQL 校验和日期模板 | 两个服务依赖的普通库 |
+| platform-web | 管理页面、API、Flyway、现有 Doris Job、重试和回填 | `backend/target/app.jar` |
+| platform-scheduler | 独立的非 Web 启动入口，当前仅验证启动与模块隔离 | `backend/platform-scheduler/target/platform-scheduler.jar` |
+
+现有部署只需启动 Web 服务。为沿用相对路径下的 demo 数据，在原来的 backend 工作目录执行
+`java -jar target/app.jar`。Docker 默认目标为 web，Compose 继续只启动管理平台。
+
+调度服务目前不会连接数据库或执行任务。可在独立主机用 `java -jar platform-scheduler.jar` 验证启动。
+单独构建可运行 `mvn -f backend/pom.xml -pl platform-scheduler -am package`
+或 `docker build --target scheduler -t doris-job-scheduler .`。

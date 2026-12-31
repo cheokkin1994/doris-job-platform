@@ -2,18 +2,18 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, loadSession, requestKey } from './api'
 import MetricDraftManager from './metrics/MetricDraftManager.vue'
-import TableManager from './components/TableManager.vue'
+import TableManager from './tables/TableManager.vue'
 import DatasetManager from './metrics/DatasetManager.vue'
 import DomainManager from './metrics/DomainManager.vue'
 import MetricCenter from './metrics/MetricCenter.vue'
-import PlatformShell from './components/PlatformShell.vue'
-import RemoteJobSelect from './components/RemoteJobSelect.vue'
-import PageControls from './components/PageControls.vue'
-import ConfirmDialog from './components/ConfirmDialog.vue'
-import ResultTable from './components/ResultTable.vue'
-import SqlWorkspace from './components/SqlWorkspace.vue'
-import DailyOverview from './components/DailyOverview.vue'
-import BackfillWorkspace from './components/BackfillWorkspace.vue'
+import PlatformShell from './layouts/PlatformShell.vue'
+import RemoteJobSelect from './job/RemoteJobSelect.vue'
+import PageControls from './shared/PageControls.vue'
+import ConfirmDialog from './shared/ConfirmDialog.vue'
+import ResultTable from './shared/ResultTable.vue'
+import SqlWorkspace from './sql/SqlWorkspace.vue'
+import DailyOverview from './overview/DailyOverview.vue'
+import BackfillWorkspace from './backfill/BackfillWorkspace.vue'
 import { platformTime, matchesRange, newestFirst } from './time'
 
 // Explicit API acceptance mode uses the isolated demo database, never browser samples.
@@ -196,7 +196,11 @@ async function refresh(reload = false) {
       await api('/browse/reload-tasks',{method:'POST',body:ids});result=await api('/browse/records?'+params)
     }
     if(generation!==browseGeneration||disposed)return
-    const previous=new Map(operations.value.map(o=>[o.id,o]));operations.value=result.items.map(o=>({id:String(o.id),type:o.type,jobId:o.job_id,name:o.name,target:o.target,version:o.version,status:o.status,createdAt:o.created_at,error:o.error,tags:typeof o.tags==='string'?JSON.parse(o.tags||'[]'):o.tags||[],payload:{publishNote:o.note},loaded:false})).map(o=>previous.get(o.id)?.loaded ? {...previous.get(o.id),status:o.status,error:o.error} : o)
+    const previous=new Map(operations.value.map(o=>[o.id,o]));operations.value=result.items.map(o=>({id:String(o.id),type:o.type,jobId:o.job_id,name:o.name,target:o.target,version:o.version,status:o.status,createdAt:o.created_at,error:o.error,tags:typeof o.tags==='string'?JSON.parse(o.tags||'[]'):o.tags||[],payload:{publishNote:o.note},loaded:false})).map(o=>{
+      // Keep in-flight detail requests attached to the row across list refreshes.
+      const row = previous.get(o.id)
+      return row?.loaded || row?.loading ? Object.assign(row, { status: o.status, error: o.error }) : o
+    })
     tasks.value=[]
   }
   if(result)paging.total=result.total
@@ -501,10 +505,10 @@ onUnmounted(() => { window.removeEventListener('hashchange', openDemoView); disp
           <section v-if="view === 'editor'">
             <div class="hero"><div><h1>{{ draft.rollbackFrom ? '回滚历史版本' : draft.jobId ? '编辑 Job' : '新增 Job' }}</h1><p>填写配置 → 验证 → 试跑 → 确认 → 发布</p></div><button @click="navigate('jobs')">返回列表</button></div>
             <p v-if="draft.rollbackFrom" class="alert">从 v{{ draft.rollbackFrom }} 恢复配置，发布后创建新版本。已写入的业务数据不会撤销，请检查历史调度时间。</p>
-            <div class="stack"><div class="panel pad"><div class="fields"><label>自定义 Job 名称 *<input v-model="draft.name" maxlength="256" placeholder="例如：每日汇总任务"></label><label>编写方式<select v-model="draft.mode"><option value="TEMPLATE">使用模板</option><option value="FULL_SQL">完整 CREATE JOB SQL</option></select></label><label for="job-target"><span>目标表 * <button aria-label="选表 / 建表" v-if="session.mode==='prod'" class="link" type="button" @click.prevent="navigate('tables')">选表 / 建表</button></span><input id="job-target" v-model="draft.target" list="tables" placeholder="搜索 Doris 现有表"></label><label>业务日期字段 *<input v-model="draft.dateColumn" list="columns"></label></div><datalist id="tables"><option v-for="table in tables" :key="table.name" :value="table.name" /></datalist><datalist id="columns"><option v-for="column in tables.find(t => t.name === draft.target)?.columns || []" :key="column" :value="column" /></datalist><button class="spaced" :disabled="busy" @click="act(loadTables)">重载表列表</button></div>
+            <div class="stack"><div class="panel pad"><div class="fields"><label><span class="required-mark">自定义 Job 名称</span><input aria-required="true" v-model="draft.name" maxlength="256" placeholder="例如：每日汇总任务"></label><label>编写方式<select v-model="draft.mode"><option value="TEMPLATE">使用模板</option><option value="FULL_SQL">完整 CREATE JOB SQL</option></select></label><label for="job-target"><span class="target-caption required-mark">目标表 <button aria-label="选表 / 建表" v-if="session.mode==='prod'" class="link" type="button" @click.prevent="navigate('tables')">选表 / 建表</button></span><input aria-required="true" id="job-target" v-model="draft.target" list="tables" placeholder="搜索 Doris 现有表"></label><label><span class="required-mark">业务日期字段</span><input aria-required="true" v-model="draft.dateColumn" list="columns"></label></div><datalist id="tables"><option v-for="table in tables" :key="table.name" :value="table.name" /></datalist><datalist id="columns"><option v-for="column in tables.find(t => t.name === draft.target)?.columns || []" :key="column" :value="column" /></datalist><button class="spaced" :disabled="busy" @click="act(loadTables)">重载表列表</button></div>
               <div class="panel pad"><label>任务备注（可选）<textarea v-model="draft.description" rows="3" maxlength="2000" placeholder="说明任务用途、数据口径或注意事项" /></label><div v-if="draft.jobId" class="actions spaced"><button :disabled="busy || draft.description === savedDescription" @click="saveJobDescription">保存任务备注</button><span class="muted">仅修改备注可直接保存，无需发布。</span></div><p v-else class="muted">备注随验证保存，可留空，最多 2000 字。</p></div>
-              <div v-if="draft.mode === 'TEMPLATE'" class="panel pad"><h2>调度设置</h2><div class="fields spaced"><label>调度类型<select v-model="draft.schedule.type"><option value="EVERY">周期执行 EVERY</option><option value="AT">一次执行 AT</option></select></label><template v-if="draft.schedule.type === 'EVERY'"><label>间隔 *<input v-model.number="draft.schedule.interval" type="number" min="1"></label><label>时间单位<select v-model="draft.schedule.unit"><option value="WEEK">周</option><option value="DAY">天</option><option value="HOUR">小时</option><option value="MINUTE">分钟</option></select></label><label>开始时间（可选）<input v-model="draft.schedule.starts" type="datetime-local" step="1"></label><label>结束时间（可选）<input v-model="draft.schedule.ends" type="datetime-local" step="1"></label></template><label v-else>执行时间 *<input v-model="draft.schedule.at" type="datetime-local" step="1"></label></div><p class="muted">Asia/Shanghai；未指定开始时间时，验证会生成首次执行时间并展示在 SQL 预览中。</p><label>计算 SQL *<textarea v-model="draft.computeSql" rows="8" spellcheck="false" /></label></div>
-              <div v-else class="panel pad"><label>完整 Job SQL *<textarea v-model="draft.nativeSql" rows="12" spellcheck="false" placeholder="CREATE JOB ... ON SCHEDULE ... DO INSERT INTO 库.表 SELECT ..." /></label><p class="muted">平台保留原始 SQL，并在验证后展示实际发布语句。暂不支持的语法会明确提示。</p></div>
+              <div v-if="draft.mode === 'TEMPLATE'" class="panel pad"><h2>调度设置</h2><div class="fields spaced"><label>调度类型<select v-model="draft.schedule.type"><option value="EVERY">周期执行 EVERY</option><option value="AT">一次执行 AT</option></select></label><template v-if="draft.schedule.type === 'EVERY'"><label><span class="required-mark">间隔</span><input aria-required="true" v-model.number="draft.schedule.interval" type="number" min="1"></label><label>时间单位<select v-model="draft.schedule.unit"><option value="WEEK">周</option><option value="DAY">天</option><option value="HOUR">小时</option><option value="MINUTE">分钟</option></select></label><label>开始时间（可选）<input v-model="draft.schedule.starts" type="datetime-local" step="1"></label><label>结束时间（可选）<input v-model="draft.schedule.ends" type="datetime-local" step="1"></label></template><label v-else><span class="required-mark">执行时间</span><input aria-required="true" v-model="draft.schedule.at" type="datetime-local" step="1"></label></div><p class="muted">Asia/Shanghai；未指定开始时间时，验证会生成首次执行时间并展示在 SQL 预览中。</p><label><span class="required-mark">计算 SQL</span><textarea aria-required="true" v-model="draft.computeSql" rows="8" spellcheck="false" /></label></div>
+              <div v-else class="panel pad"><label><span class="required-mark">完整 Job SQL</span><textarea aria-required="true" v-model="draft.nativeSql" rows="12" spellcheck="false" placeholder="CREATE JOB ... ON SCHEDULE ... DO INSERT INTO 库.表 SELECT ..." /></label><p class="muted">平台保留原始 SQL，并在验证后展示实际发布语句。暂不支持的语法会明确提示。</p></div>
               <div class="panel pad"><label>任务标签（可选，可多选）<input v-model="tagPick" type="search" placeholder="输入文字搜索并添加标签"></label><div v-if="tagChoices.length" class="tag-choices"><button v-for="tag in tagChoices" :key="tag.id" @click="draft.tagIds.push(tag.id); tagPick = ''">＋ {{ tag.name }}</button></div><div class="tags spaced"><button v-for="tag in selectedTags" :key="tag.id" class="tag" @click="removeTag(tag.id)">{{ tag.name }}{{ tag.enabled ? '' : '（已停用）' }} ×</button></div><div v-if="draft.jobId" class="actions spaced"><button :disabled="busy || !jobTagChanged" @click="saveJobTags">保存任务标签</button><span class="muted">仅修改标签可直接保存，无需发布。</span></div><label class="spaced">发布备注（可选）<textarea v-model="draft.publishNote" rows="2" maxlength="2000" placeholder="说明本次发布或回滚原因" /></label><div class="actions spaced"><button class="primary" :disabled="busy" @click="validate">{{ busy ? '处理中…' : '验证' }}</button><button :disabled="busy || !validation" @click="trialRun">试跑查询</button><button class="primary" :disabled="busy || !confirmed || !trial?.result || !validation" @click="publish">发布</button></div><p role="status" class="muted">{{ $zh(editorMessage) }}</p><pre v-if="validation">{{ validation.ddl }}</pre><div v-if="trial?.result"><h2>试跑结果</h2><p class="muted">只执行 SELECT，不创建 Job 或写入业务表。</p><ResultTable :result="trial.result" /><label class="check"><input v-model="confirmed" type="checkbox">我已核对查询结果，确认发布此版本</label></div></div>
             </div>
           </section>
@@ -529,7 +533,7 @@ SQLState：{{ step.sqlState || '未提供' }}
             </div></div>
             <div class="panel pad">
               <form class="tag-create" @submit.prevent="saveTag(null)">
-                <label>标签名称<input v-model="newTag" maxlength="40" placeholder="输入新的文字标签"></label>
+                <label><span class="required-mark">标签名称</span><input aria-required="true" v-model="newTag" maxlength="40" placeholder="输入新的文字标签"></label>
                 <label>适用范围<select v-model="newScope" aria-label="新增标签适用范围">
                   <option v-for="(label, value) in tagScopes" :value="value">{{ $zh(label) }}</option>
                 </select></label>
@@ -544,7 +548,7 @@ SQLState：{{ step.sqlState || '未提供' }}
               <div class="stack spaced">
                 <article v-for="tag in filteredTags" :key="tag.id" class="panel pad">
                   <div class="tag-row">
-                    <label>标签名称<input v-model="tagEdits[tag.id]" maxlength="40"></label>
+                    <label><span class="required-mark">标签名称</span><input aria-required="true" v-model="tagEdits[tag.id]" maxlength="40"></label>
                     <label>适用范围<select v-model="scopeEdits[tag.id]">
                       <option v-for="(label, value) in tagScopes" :value="value">{{ $zh(label) }}</option>
                     </select></label>

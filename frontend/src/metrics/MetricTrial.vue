@@ -145,9 +145,9 @@ async function run(action) {
               </select>
             </label>
             <label v-if="['DAY', 'RANGE'].includes(shared.mode)"
-              >分区日期<input type="date" v-model="shared.start"
+              ><span class="required-mark">分区日期</span><input aria-required="true" type="date" v-model="shared.start"
             /></label>
-            <label v-if="shared.mode === 'RANGE'">结束日期<input type="date" v-model="shared.end" /></label>
+            <label v-if="shared.mode === 'RANGE'"><span class="required-mark">结束日期</span><input aria-required="true" type="date" v-model="shared.end" /></label>
           </div>
           <p v-if="strategy === 'shared'" class="hint">
             仅对有分区的来源生效。{{
@@ -166,10 +166,10 @@ async function run(action) {
               <span v-else>无分区</span>
             </label>
             <label v-if="['DAY', 'RANGE'].includes(overrides[leaf.id].mode)"
-              >起日<input type="date" v-model="overrides[leaf.id].start"
+              ><span class="required-mark">起日</span><input aria-required="true" type="date" v-model="overrides[leaf.id].start"
             /></label>
             <label v-if="overrides[leaf.id].mode === 'RANGE'"
-              >止日<input type="date" v-model="overrides[leaf.id].end"
+              ><span class="required-mark">止日</span><input aria-required="true" type="date" v-model="overrides[leaf.id].end"
             /></label>
           </div>
         </template>
@@ -196,8 +196,8 @@ async function run(action) {
             <option v-for="(name, key) in modes" :value="key">{{ $zh(name) }}</option>
           </select></label
         >
-        <label v-if="['DAY', 'RANGE'].includes(mode)">分区日期<input type="date" v-model="start" /></label>
-        <label v-if="mode === 'RANGE'">结束日期<input type="date" v-model="end" /></label>
+        <label v-if="['DAY', 'RANGE'].includes(mode)"><span class="required-mark">分区日期</span><input aria-required="true" type="date" v-model="start" /></label>
+        <label v-if="mode === 'RANGE'"><span class="required-mark">结束日期</span><input aria-required="true" type="date" v-model="end" /></label>
       </div>
     </div>
     <div v-if="allowed.length" class="panel pad spaced">

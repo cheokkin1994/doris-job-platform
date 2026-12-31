@@ -27,7 +27,7 @@ journalctl --user -u "$unit" -n 100 --no-pager
 | 舊庫檢查失敗 | 中止啟動，不登記基線。核對庫名、權限及結構差異 |
 | 已有 flyway_schema_history | Flyway 校驗紀錄，僅執行待套用版本 |
 
-[接入檢查](../backend/src/main/java/com/dorisjobs/MasterSchemaAdoption.java)不逐一比較欄位型別和預設值。曾手工修改的庫應先在備份副本試升級。新環境可用 [init.sql](../mysql/init.sql) 建立 MySQL 8.4 空庫。
+[接入檢查](../backend/platform-web/src/main/java/com/dorisjobs/config/MasterSchemaAdoption.java)不逐一比較欄位型別和預設值。曾手工修改的庫應先在備份副本試升級。新環境可用 [init.sql](../mysql/init.sql) 建立 MySQL 8.4 空庫。
 
 ```sql
 SELECT DATABASE();
@@ -39,11 +39,11 @@ SHOW COLUMNS FROM table_change;
 
 從未使用 Flyway 的舊版升級時 V1 為 BASELINE，新庫為 SQL。兩者的 V2 都是 `V2__metric_center.sql`，success 均為 1。舊版平台資料及 Job 標籤關聯保留，現有標籤預設為 COMMON（通用）。
 
-[V2 指標中心](../backend/src/main/resources/db/migration/V2__metric_center.sql) 一次建立 13 張指標相關表，涵蓋主題域、數據集、欄位用途、草稿、標籤、發布快照、依賴鎖及操作紀錄，並加入邏輯刪除欄位。指標本身的發布版號與 Flyway 版本互相獨立。
+[V2 指標中心](../backend/platform-web/src/main/resources/db/migration/V2__metric_center.sql) 一次建立 13 張指標相關表，涵蓋主題域、數據集、欄位用途、草稿、標籤、發布快照、依賴鎖及操作紀錄，並加入邏輯刪除欄位。指標本身的發布版號與 Flyway 版本互相獨立。
 
 已部署合併版 V2 的庫會執行 V3 建立 table_change，V4 加入 previous_job、doris_job_id、progress 和查詢索引。已套用 V3__table_changes.sql 的驗收庫執行 V4 和 V5。核對各版本 success 為 1，歷史紀錄保留原有提交狀態。
 
-[V5 遷移](../backend/src/main/java/db/migration/V5__metadata_comments.java) 依照 [繁體中文註釋清單](../backend/src/main/resources/db/v5-comments.properties) 更新 32 張平台表和 260 個欄位，會取代這些表與欄位已有的註釋。遷移讀取現有表定義後逐表執行 ALTER TABLE，可能等待中繼資料鎖，宜在低峰期部署。可用以下命令抽查。
+[V5 遷移](../backend/platform-web/src/main/java/db/migration/V5__metadata_comments.java) 依照 [繁體中文註釋清單](../backend/platform-web/src/main/resources/db/v5-comments.properties) 更新 32 張平台表和 260 個欄位，會取代這些表與欄位已有的註釋。遷移讀取現有表定義後逐表執行 ALTER TABLE，可能等待中繼資料鎖，宜在低峰期部署。可用以下命令抽查。
 
 ```sql
 SHOW CREATE TABLE job_definition;
@@ -56,4 +56,4 @@ SHOW FULL COLUMNS FROM metric_definition;
 
 遷移失敗時停止新版，保留日誌。MySQL DDL 可能已部分生效，先核對實際結構和歷史，不要直接刪表、改校驗碼或重跑初始化。若遷移完整且只有應用異常，回退前先核對標籤引用。舊版不識別標籤範圍，且已套用 V2 的庫可能無法通過舊版 Flyway 校驗，請先在副本演練。
 
-後續在[遷移目錄](../backend/src/main/resources/db/migration)新增 V5 起的 SQL，保留已發布檔案。H2 演示庫使用獨立腳本。
+後續在[遷移目錄](../backend/platform-web/src/main/resources/db/migration)新增 V5 起的 SQL，保留已發布檔案。H2 演示庫使用獨立腳本。

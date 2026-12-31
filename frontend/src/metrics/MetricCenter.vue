@@ -638,13 +638,13 @@ function remove(r) {
 
     <template v-if="screen === 'set'">
       <div class="panel pad fields">
-        <label>数据集名称<input v-model.trim="set.name" /></label>
-        <label>编码<input v-model="setCode" /></label>
+        <label><span class="required-mark">数据集名称</span><input aria-required="true" v-model.trim="set.name" /></label>
+        <label><span class="required-mark">编码</span><input aria-required="true" v-model="setCode" /></label>
         <SourcePicker v-model="set.source" :sources="Object.keys(sources)" :disabled="!!origin"
           @change="set = dataset($event, db.sets.length)" />
-        <label class="wide-field">数据粒度<input v-model="set.grain" /></label>
+        <label class="wide-field"><span class="required-mark">数据粒度</span><input aria-required="true" v-model="set.grain" /></label>
         <label>更新频率<input v-model="set.frequency" /></label
-        ><label>技术负责人<input v-model="set.owner" /></label>
+        ><label><span class="required-mark">技术负责人</span><input aria-required="true" v-model="set.owner" /></label>
         <label>分区字段<select class="source-control" v-model="set.partitionColumn">
           <option value="">无分区</option>
           <option v-for="f in set.fields.filter(f => f.type === 'DATE')" :key="f.id" :value="f.id">{{ f.id }}</option>
@@ -670,7 +670,7 @@ function remove(r) {
             <thead>
               <tr>
                 <th>字段名</th>
-                <th>显示名称</th>
+                <th class="required-mark">显示名称</th>
                 <th>类型</th>
                 <th v-for="(label, key) in fieldUses" :key="key">
                   <div>{{ $zh(label) }}</div>
@@ -728,21 +728,21 @@ function remove(r) {
         <h2>基本信息</h2>
         <p id="metric-code-hint" class="hint">指标编码全局唯一。{{ $zh(codeHint) }}建议使用主题域前缀，可省略。</p>
         <div class="fields spaced code-fields">
-          <label>指标名称<input v-model.trim="edit.name" placeholder="主题域内唯一" /></label>
+          <label><span class="required-mark">指标名称</span><input aria-required="true" v-model.trim="edit.name" placeholder="主题域内唯一" /></label>
           <label
-            >指标编码<input v-model="edit.code" :disabled="!!item?.versions.length" aria-label="指标编码" aria-describedby="metric-code-hint" maxlength="64" placeholder="例如 RES_PAPER_CNT"
+            ><span class="required-mark">指标编码</span><input aria-required="true" v-model="edit.code" :disabled="!!item?.versions.length" aria-label="指标编码" aria-describedby="metric-code-hint" maxlength="64" placeholder="例如 RES_PAPER_CNT"
           /></label>
           <DomainPicker v-model="edit.domain" :domains="domains" @change="changeDomain" />
-          <label>单位<input v-model="edit.unit" /></label>
-          <label>小数位数<input v-model="edit.digits" type="number" min="0" max="8" /></label>
-          <label>主责部门<input v-model="edit.dept" /></label
-          ><label>业务负责人<input v-model="edit.owner" /></label>
-          <label>技术负责人<input v-model="edit.tech" /></label
+          <label><span class="required-mark">单位</span><input aria-required="true" v-model="edit.unit" /></label>
+          <label><span class="required-mark">小数位数</span><input aria-required="true" v-model="edit.digits" type="number" min="0" max="8" /></label>
+          <label><span class="required-mark">主责部门</span><input aria-required="true" v-model="edit.dept" /></label
+          ><label><span class="required-mark">业务负责人</span><input aria-required="true" v-model="edit.owner" /></label>
+          <label><span class="required-mark">技术负责人</span><input aria-required="true" v-model="edit.tech" /></label
           ><MetricTags v-model="edit.tagIds" :tags="tags" />
           <label>备注（选填）<input v-model="edit.remarks" /></label>
         </div>
         <label class="spaced"
-          >业务定义<textarea
+          ><span class="required-mark">业务定义</span><textarea aria-required="true"
             rows="2"
             v-model="edit.definition"
             placeholder="统计范围、单位及特殊口径"
@@ -765,7 +765,7 @@ function remove(r) {
           </button>
         </div>
         <label class="spaced"
-          >计算公式<textarea
+          ><span class="required-mark">计算公式</span><textarea aria-required="true"
             ref="formulaInput"
             aria-label="衍生公式"
             rows="3"
@@ -788,11 +788,11 @@ function remove(r) {
       <template v-else>
         <div class="panel pad spaced">
           <div class="bar">
-            <h2>数据来源</h2>
+            <h2 class="required-mark">数据来源</h2>
             <span class="hint">{{ ds.source }}　·　{{ ds.grain }}　·　{{ ds.frequency }}</span>
           </div>
           <p class="alert error" v-if="edit.deletedDataset">原数据集已删除，请重新选择数据集并保存草稿。</p>
-          <select aria-label="数据集" v-model="edit.dataset" @change="switchSet">
+          <select aria-required="true" aria-label="数据集" v-model="edit.dataset" @change="switchSet">
             <option disabled value="" v-if="edit.deletedDataset">请选择数据集</option>
             <option v-for="d in db.sets" :value="d.code">{{ d.name }}</option>
           </select>
@@ -822,13 +822,13 @@ function remove(r) {
             </div>
           </div>
           <template v-if="edit.mode === 1">
-            <textarea
+            <label><span class="required-mark">自定义 AGG</span><textarea
               rows="3"
-              aria-label="自定义 AGG"
+              aria-required="true" aria-label="自定义 AGG"
               v-model="edit.expr"
               spellcheck="false"
               placeholder="仅填写聚合表达式，不含 SELECT 或别名"
-            ></textarea>
+            ></textarea></label>
             <button v-if="ds.source === 'ads.research_output'" class="link" @click="edit.expr = example">
               填入国际合作论文占比范例
             </button>
@@ -846,7 +846,7 @@ function remove(r) {
               </select></label
             >
             <label
-              >结果字段<select v-model="edit.field">
+              ><span class="required-mark">结果字段</span><select aria-required="true" v-model="edit.field">
                 <option v-for="f in calcFields" :value="f.id">{{ f.label }}（{{ f.id }}）</option>
               </select></label
             >

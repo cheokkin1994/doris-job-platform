@@ -1,6 +1,6 @@
 <script setup>
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 import { codeError, codeHint } from './codeFormat'
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
@@ -118,7 +118,7 @@ async function save() {
       <p id="domain-code-hint" class="hint">主题域编码须唯一，例如 RES。{{ $zh(codeHint) }}</p>
       <div class="fields code-fields">
         <label v-for="[key, label, max] in fields" :key="key">
-          <span><b aria-hidden="true">*</b> {{ $zh(label) }}</span>
+          <span class="required-mark">{{ $zh(label) }}</span>
           <input
              :aria-label="label"
             :aria-describedby="key === 'code' ? 'domain-code-hint' : undefined"

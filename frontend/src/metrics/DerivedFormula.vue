@@ -2,7 +2,7 @@
 import { computed, ref, watch, onMounted } from 'vue'
 import { api } from '../api'
 import { usePage } from '../usePage'
-import PageControls from '../components/PageControls.vue'
+import PageControls from '../shared/PageControls.vue'
 const props = defineProps({ id: String })
 const formula = defineModel()
 const dimensions = defineModel('dimensions')
@@ -65,7 +65,7 @@ function insert(code) {
       <p v-if="!options.length" class="hint">没有匹配的已发布指标</p>
     </div>
     <label
-      >* 计算公式<textarea
+      ><span class="required-mark">计算公式</span><textarea aria-required="true"
         ref="editor"
         v-model="formula"
         rows="3"
